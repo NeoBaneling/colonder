@@ -4,6 +4,7 @@ import {
   Dept,
   Emp,
   Role,
+  sortStaffByDepartment,
   type ScheduleSegment,
   type WeeklySchedule,
 } from '@app/types';
@@ -120,11 +121,7 @@ export const HistoryDetailsPage = () => {
       employment: Emp;
       status: Record<string, 'W' | 'P' | 'F' | 'OC' | '–'>;
     }>;
-    const people = [...segment.state.staffSnapshot].sort((a, b) => {
-      if (a.role !== b.role) return a.role - b.role;
-      if (a.lastName !== b.lastName) return a.lastName.localeCompare(b.lastName);
-      return a.firstName.localeCompare(b.firstName);
-    });
+    const people = sortStaffByDepartment(segment.state.staffSnapshot);
 
     return people.map((person) => {
       const status: Record<string, 'W' | 'P' | 'F' | 'OC' | '–'> = {};

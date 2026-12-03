@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { Dept, Emp, Role, type ScheduleSegment, type Staff } from './types';
+import {
+  Dept,
+  Emp,
+  Role,
+  sortStaffByDepartment,
+  type ScheduleSegment,
+  type Staff,
+} from './types';
 import {
   generateWeeklyAssignments,
   getCalendarWeekRange,
@@ -67,6 +74,31 @@ const segment: ScheduleSegment = {
 };
 
 describe('weekly schedule generation', () => {
+  it('sorts by staff department group, then first name', () => {
+    const staff = [
+      staffMember(2, [Dept.PACU], Role.Tech, {
+        firstName: 'Zoe',
+        lastName: 'Adams',
+      }),
+      staffMember(3, [Dept.PACU], Role.Nurse, {
+        firstName: 'Zoe',
+        lastName: 'Young',
+      }),
+      staffMember(1, [Dept.PACU], Role.Nurse, {
+        firstName: 'Ada',
+        lastName: 'Lovelace',
+      }),
+      staffMember(4, [Dept.PACU], Role.ChargeNurse, {
+        firstName: 'Zoe',
+        lastName: 'Charge',
+      }),
+    ];
+
+    expect(sortStaffByDepartment(staff).map((person) => person.id)).toEqual([
+      4, 1, 3, 2,
+    ]);
+  });
+
   it('uses Sunday-through-Saturday calendar weeks for schedule periods', () => {
     expect(getCalendarWeekRange('2026-11-01')).toEqual({
       start: '2026-11-01',
@@ -131,6 +163,21 @@ describe('weekly schedule generation', () => {
         onCall: ['1:2026-10-05'],
       }),
     ).toEqual([]);
+  });
+
+  it('invalidates a weekly schedule when PTO changes on a day without a work assignment', () => {
+    expect(
+      getChangedWeekStarts(segment, {
+        ...segment.state,
+        ptoDates: ['2:2026-10-07'],
+      }),
+    ).toEqual(['2026-10-05']);
+    expect(
+      getChangedWeekStarts(segment, {
+        ...segment.state,
+        ptoDates: ['2:2026-10-14'],
+      }),
+    ).toEqual(['2026-10-12']);
   });
 
   it('assigns working staff only to eligible departments and configured procedure rooms', () => {

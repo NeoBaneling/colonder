@@ -29,8 +29,34 @@ export interface Staff {
   preferredWorkingDays?: boolean[];
   isLeader: boolean;
   inOrientation: boolean;
+  canTakeCall?: boolean;
   ipcIds: number[];
 }
+
+export const sortStaffByDepartment = <
+  T extends Pick<
+    Staff,
+    'firstName' | 'lastName' | 'id' | 'role' | 'employment'
+  >,
+>(
+  staff: T[],
+): T[] =>
+  [...staff].sort((a, b) => {
+    const category = (person: T) =>
+      person.role === Role.ChargeNurse
+        ? 0
+        : person.employment === Emp.PRN
+          ? 2
+          : person.role === Role.Nurse
+            ? 1
+            : 3;
+    return (
+      category(a) - category(b) ||
+      a.firstName.localeCompare(b.firstName) ||
+      a.lastName.localeCompare(b.lastName) ||
+      a.id - b.id
+    );
+  });
 
 export interface Settings {
   workingDays: boolean[];

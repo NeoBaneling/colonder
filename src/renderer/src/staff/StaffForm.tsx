@@ -30,6 +30,7 @@ const emptyStaff: StaffFormData = {
   preferredWorkingDays: Array.from({ length: 7 }, () => false),
   isLeader: false,
   inOrientation: false,
+  canTakeCall: false,
   ipcIds: [],
 };
 
@@ -334,17 +335,29 @@ export const StaffForm = () => {
                         />
                         <label>In orientation</label>
                       </div>
+                      <div className='flex flex-row gap-2'>
+                        <Toggle
+                          name='canTakeCall'
+                          label='Can take call'
+                          validateOnChange
+                        />
+                        <label>Can take call</label>
+                      </div>
                       <p
                         className='min-h-4 text-xs text-cherry-600'
                         role={
-                          (touched.isLeader || touched.inOrientation) &&
+                          (touched.isLeader ||
+                            touched.inOrientation ||
+                            touched.canTakeCall) &&
                           errors.isLeader
                             ? 'alert'
                             : undefined
                         }
                         aria-live='polite'
                       >
-                        {(touched.isLeader || touched.inOrientation) &&
+                        {(touched.isLeader ||
+                          touched.inOrientation ||
+                          touched.canTakeCall) &&
                         typeof errors.isLeader === 'string'
                           ? errors.isLeader
                           : ' '}
@@ -376,13 +389,8 @@ export const StaffForm = () => {
                       aria-live='polite'
                     >
                       {touched.preferredWorkingDays &&
-                      typeof errors.preferredWorkingDays === 'string'
-                        ? errors.preferredWorkingDays
-                        : values.employment === Emp.FullTime
-                          ? 'Select four days, or leave none selected.'
-                          : values.employment === Emp.PartTime
-                            ? 'Select three days, or leave none selected.'
-                            : ' '}
+                        typeof errors.preferredWorkingDays === 'string' &&
+                        errors.preferredWorkingDays}
                     </p>
                   </div>
                   <IpcField staffNames={staffNames} />

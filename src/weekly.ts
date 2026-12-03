@@ -73,11 +73,15 @@ export const getChangedWeekStarts = (
     state.shifts
       .filter(
         (shift) =>
-          shift.date === date &&
-          shift.kind === 'work',
+          shift.date === date && shift.kind === 'work',
       )
       .map((shift) => shift.staffId)
       .sort((a, b) => a - b)
+      .join(',');
+  const getPtoKeys = (state: SegmentState, date: string) =>
+    state.ptoDates
+      .filter((key) => key.endsWith(`:${date}`))
+      .sort()
       .join(',');
 
   for (const week of getSegmentWeeks(segment)) {
@@ -85,7 +89,8 @@ export const getChangedWeekStarts = (
       week.dates.some(
         (date) =>
           getWorkingKeys(segment.state, date) !==
-          getWorkingKeys(updatedState, date),
+            getWorkingKeys(updatedState, date) ||
+          getPtoKeys(segment.state, date) !== getPtoKeys(updatedState, date),
       )
     ) {
       changedDates.add(week.start);
