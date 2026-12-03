@@ -15,6 +15,7 @@ const validStaffForm: StaffFormData = {
   preferredWorkingDays: Array.from({ length: 7 }, () => false),
   isLeader: false,
   inOrientation: false,
+  canTakeCall: false,
   ipcIds: [],
 };
 
@@ -57,6 +58,12 @@ describe('staffFormSchema', () => {
     await expect(staffFormSchema.validate(validStaffForm)).resolves.toEqual(
       validStaffForm,
     );
+  });
+
+  it('accepts and preserves the can-take-call setting', async () => {
+    await expect(
+      staffFormSchema.validate({ ...validStaffForm, canTakeCall: true }),
+    ).resolves.toMatchObject({ canTakeCall: true });
   });
 
   it('requires four full-time or three part-time preferred days when set', async () => {

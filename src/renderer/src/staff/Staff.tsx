@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { Emp, Role, type Staff } from '../../../types';
+import type { Staff } from '../../../types';
 import { PageContent } from '../layout/PageContent';
 import { fmtDept, fmtTime } from '../util';
 
@@ -15,7 +15,16 @@ const StaffPage = () => {
     window.staff
       .list()
       .then((staffList) => {
-        if (isMounted) setStaff(staffList);
+        if (isMounted) {
+          setStaff(
+            [...staffList].sort(
+              (a, b) =>
+                a.firstName.localeCompare(b.firstName) ||
+                a.lastName.localeCompare(b.lastName) ||
+                a.id - b.id,
+            ),
+          );
+        }
       })
       .catch((error: unknown) => {
         if (isMounted) {
@@ -45,7 +54,7 @@ const StaffPage = () => {
 
   return (
     <PageContent
-      title="Staff"
+      title='Staff'
       actions={[
         {
           ariaLabel: 'Add staff',
@@ -56,21 +65,21 @@ const StaffPage = () => {
       ]}
     >
       {loadError ? (
-        <p role="alert">Unable to load staff: {loadError}</p>
+        <p role='alert'>Unable to load staff: {loadError}</p>
       ) : staff === null ? (
-        <p role="status">Loading staff…</p>
+        <p role='status'>Loading staff…</p>
       ) : (
-        <div className="flex flex-col gap-4">
-          <div className="flex flex-row justify-between items-end">
+        <div className='flex flex-col gap-4'>
+          <div className='flex flex-row justify-between items-end'>
             <input
-              className="w-80"
-              type="search"
-              placeholder="Search by name or title"
-              aria-label="Search staff by name or title"
+              className='w-80'
+              type='search'
+              placeholder='Search by name or title'
+              aria-label='Search staff by name or title'
               value={search}
               onChange={(event) => setSearch(event.target.value)}
             />
-            <span aria-live="polite">{filteredStaff.length} shown</span>
+            <span aria-live='polite'>{filteredStaff.length} shown</span>
           </div>
           {filteredStaff.length === 0 ? (
             <h2>
@@ -79,7 +88,7 @@ const StaffPage = () => {
                 : 'No staff match your search.'}
             </h2>
           ) : (
-            <div className="card list-table">
+            <div className='card list-table'>
               <table>
                 <thead>
                   <tr>
@@ -100,6 +109,7 @@ const StaffPage = () => {
                       startTime,
                       isLeader,
                       inOrientation,
+                      canTakeCall,
                     }) => (
                       <tr
                         key={id}
@@ -113,21 +123,26 @@ const StaffPage = () => {
                         }}
                       >
                         <td>
-                          {lastName}, {firstName}
+                          {firstName} {lastName}
                         </td>
                         <td>{title}</td>
                         <td>
-                          <div className="flex flex-row gap-1">
+                          <div className='flex flex-row gap-1'>
                             {departments.map((dept) => (
-                              <span key={dept} className="chip">
+                              <span key={dept} className='chip'>
                                 {fmtDept(dept)}
                               </span>
                             ))}
                             {isLeader && (
-                              <span className="chip warning">Leader</span>
+                              <span className='chip warning'>Leader</span>
                             )}
                             {inOrientation && (
-                              <span className="chip error">Orientation</span>
+                              <span className='chip error'>Orientation</span>
+                            )}
+                            {canTakeCall && (
+                              <span className='chip oncall-pacu'>
+                                Can take call
+                              </span>
                             )}
                           </div>
                         </td>

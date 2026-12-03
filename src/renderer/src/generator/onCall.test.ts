@@ -26,6 +26,7 @@ const staffMember = (
   startTime: '07:00',
   isLeader: false,
   inOrientation: false,
+  canTakeCall: true,
   ipcIds: [],
   ...overrides,
 });
@@ -51,13 +52,32 @@ describe('on-call schedule helpers', () => {
       })),
     );
 
-  it('applies five full-time and three part-time weekday assignments over six weeks', () => {
+  it('applies five full-time and three part-time call shifts', () => {
     const fullTime = staffMember(1, Emp.FullTime, [Dept.PACU, Dept.PROC]);
-    const partTime = staffMember(2, Emp.PartTime, [Dept.PROC]);
+    const pacuNurse = staffMember(2, Emp.FullTime, [Dept.PACU]);
+    const procNurse = staffMember(3, Emp.FullTime, [Dept.PROC]);
+    const additionalPacuNurse = staffMember(4, Emp.FullTime, [Dept.PACU]);
+    const additionalProcNurse = staffMember(5, Emp.FullTime, [Dept.PROC]);
+    const partTime = staffMember(6, Emp.PartTime, [Dept.PROC], {
+      role: Role.Tech,
+    });
+    const procTech = staffMember(7, Emp.FullTime, [Dept.PROC], {
+      role: Role.Tech,
+    });
+    const people = [
+      fullTime,
+      pacuNurse,
+      procNurse,
+      additionalPacuNurse,
+      additionalProcNurse,
+      partTime,
+      procTech,
+    ];
+    const workDates = dates.slice(0, 8);
     const assignments = getAutoOnCallSchedule(
-      [fullTime, partTime],
-      dates,
-      shiftsFor([fullTime, partTime]),
+      people,
+      workDates,
+      shiftsFor(people).filter((shift) => workDates.includes(shift.date)),
       startDate,
     );
     const countFor = (id: number) =>
@@ -71,14 +91,16 @@ describe('on-call schedule helpers', () => {
     expect(onCallTarget(Emp.PartTime)).toBe(3);
   });
 
-  it('covers both PACU and PROC once each day when staffing capacity allows', () => {
-    const pacuStaff = Array.from({ length: 6 }, (_, index) =>
-      staffMember(index + 1, Emp.FullTime, [Dept.PACU]),
+  it('assigns one PROC nurse, one PROC tech, and one PACU nurse each day', () => {
+    const nurses = Array.from({ length: 15 }, (_, index) =>
+      staffMember(index + 1, Emp.FullTime, [Dept.PACU, Dept.PROC]),
     );
-    const procStaff = Array.from({ length: 6 }, (_, index) =>
-      staffMember(index + 7, Emp.FullTime, [Dept.PROC]),
+    const techs = Array.from({ length: 6 }, (_, index) =>
+      staffMember(index + 16, Emp.FullTime, [Dept.PROC], {
+        role: Role.Tech,
+      }),
     );
-    const people = [...pacuStaff, ...procStaff];
+    const people = [...nurses, ...techs];
     const assignments = getAutoOnCallSchedule(
       people,
       dates,
@@ -89,16 +111,80 @@ describe('on-call schedule helpers', () => {
     for (const date of dates) {
       const dailyAssignments = assignments.onCall
         .filter((key) => key.endsWith(`:${date}`))
-        .map((key) => assignments.onCallDepartments[key]);
-      expect(dailyAssignments).toContain(Dept.PACU);
-      expect(dailyAssignments).toContain(Dept.PROC);
-      expect(dailyAssignments).toHaveLength(2);
+        .map((key) => {
+          const staffId = Number(key.slice(0, key.indexOf(':')));
+          return {
+            department: assignments.onCallDepartments[key],
+            person: people.find((person) => person.id === staffId)!,
+          };
+        });
+      expect(dailyAssignments).toHaveLength(3);
+      expect(
+        dailyAssignments.filter(
+          ({ department, person }) =>
+            department === Dept.PROC && person.role === Role.Nurse,
+        ),
+      ).toHaveLength(1);
+      expect(
+        dailyAssignments.filter(
+          ({ department, person }) =>
+            department === Dept.PROC && person.role === Role.Tech,
+        ),
+      ).toHaveLength(1);
+      expect(
+        dailyAssignments.filter(
+          ({ department, person }) =>
+            department === Dept.PACU && person.role === Role.Nurse,
+        ),
+      ).toHaveLength(1);
     }
-    for (const person of people) {
+    for (const person of techs) {
       expect(
         assignments.onCall.filter((key) => key.startsWith(`${person.id}:`)),
       ).toHaveLength(5);
     }
+    const weekendStaffIds = assignments.weekendOnCall
+      .map((assignment) => assignment.staffId)
+      .filter((staffId): staffId is number => staffId !== null);
+    expect(new Set(weekendStaffIds).size).toBe(weekendStaffIds.length);
+    expect(weekendStaffIds).toHaveLength(6);
+    expect(
+      weekendStaffIds.every((staffId) =>
+        people
+          .find((person) => person.id === staffId)
+          ?.departments.includes(Dept.PACU) &&
+        people
+          .find((person) => person.id === staffId)
+          ?.departments.includes(Dept.PROC),
+      ),
+    ).toBe(true);
+  });
+
+  it('reserves a dual-trained nurse for the scarcer daily role', () => {
+    const dualNurse = staffMember(1, Emp.FullTime, [Dept.PACU, Dept.PROC]);
+    const procNurse = staffMember(2, Emp.FullTime, [Dept.PROC]);
+    const procTech = staffMember(3, Emp.FullTime, [Dept.PROC], {
+      role: Role.Tech,
+    });
+    const people = [dualNurse, procNurse, procTech];
+    const workDate = dates[0];
+    const assignments = getAutoOnCallSchedule(
+      people,
+      [workDate],
+      shiftsFor(people).filter((shift) => shift.date === workDate),
+      startDate,
+    );
+
+    expect(assignments.onCall).toHaveLength(3);
+    expect(
+      assignments.onCallDepartments[`${dualNurse.id}:${workDate}`],
+    ).toBe(Dept.PACU);
+    expect(
+      assignments.onCallDepartments[`${procNurse.id}:${workDate}`],
+    ).toBe(Dept.PROC);
+    expect(
+      assignments.onCallDepartments[`${procTech.id}:${workDate}`],
+    ).toBe(Dept.PROC);
   });
 
   it('counts one weekend as two days toward the part-time target', () => {
@@ -282,7 +368,7 @@ describe('on-call schedule helpers', () => {
     ).toBe(true);
   });
 
-  it('assigns a trained department, balances dual-trained calls, and excludes ineligible staff', () => {
+  it('assigns trained roles and excludes ineligible staff', () => {
     const pacuOnly = staffMember(1, Emp.FullTime, [Dept.PACU]);
     const procOnly = staffMember(2, Emp.FullTime, [Dept.PROC]);
     const dualTrained = staffMember(3, Emp.FullTime, [Dept.PACU, Dept.PROC]);
@@ -291,7 +377,22 @@ describe('on-call schedule helpers', () => {
     });
     const untrained = staffMember(5, Emp.FullTime, [Dept.PRE]);
     const prn = staffMember(6, Emp.PRN, [Dept.PACU, Dept.PROC]);
-    const people = [pacuOnly, procOnly, dualTrained, orientation, untrained, prn];
+    const optedOut = staffMember(7, Emp.FullTime, [Dept.PACU], {
+      canTakeCall: false,
+    });
+    const notOptedIn = staffMember(8, Emp.FullTime, [Dept.PACU], {
+      canTakeCall: undefined,
+    });
+    const people = [
+      pacuOnly,
+      procOnly,
+      dualTrained,
+      orientation,
+      untrained,
+      prn,
+      optedOut,
+      notOptedIn,
+    ];
     const assignments = getAutoOnCallSchedule(
       people,
       dates,
@@ -303,6 +404,8 @@ describe('on-call schedule helpers', () => {
     expect(isOnCallEligible(orientation)).toBe(false);
     expect(isOnCallEligible(untrained)).toBe(false);
     expect(isOnCallEligible(prn)).toBe(false);
+    expect(isOnCallEligible(optedOut)).toBe(false);
+    expect(isOnCallEligible(notOptedIn)).toBe(false);
     expect(isWeekendOnCallEligible(pacuOnly)).toBe(false);
     expect(isWeekendOnCallEligible(dualTrained)).toBe(true);
     const pacuKey = assignments.onCall.find((key) =>
@@ -317,19 +420,24 @@ describe('on-call schedule helpers', () => {
     const dualCalls = assignments.onCall
       .filter((key) => key.startsWith(`${dualTrained.id}:`))
       .map((key) => assignments.onCallDepartments[key]);
-    expect(dualCalls).toHaveLength(1);
+    expect(dualCalls.length).toBeLessThanOrEqual(5);
+    expect(dualCalls).toContain(Dept.PACU);
+    expect(dualCalls).toContain(Dept.PROC);
     expect(
       assignments.onCall.some((key) => key.startsWith(`${orientation.id}:`)),
     ).toBe(false);
     expect(
       assignments.onCall.some((key) => key.startsWith(`${untrained.id}:`)),
     ).toBe(false);
+    expect(
+      assignments.onCall.some((key) => key.startsWith(`${notOptedIn.id}:`)),
+    ).toBe(false);
     expect(assignments.weekendOnCall).toHaveLength(6);
     expect(
       assignments.weekendOnCall.filter(
         (assignment) => assignment.staffId === dualTrained.id,
       ),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
     expect(
       assignments.onCall.filter((key) =>
         key.startsWith(`${dualTrained.id}:`),
@@ -339,11 +447,10 @@ describe('on-call schedule helpers', () => {
         ).length *
           2,
     ).toBe(5);
-    expect(
-      assignments.onCall.filter((key) =>
-        key.startsWith(`${dualTrained.id}:`),
-      ),
-    ).toHaveLength(1);
+    const dualCallDates = assignments.onCall
+      .filter((key) => key.startsWith(`${dualTrained.id}:`))
+      .map((key) => key.slice(key.indexOf(':') + 1));
+    expect(new Set(dualCallDates).size).toBe(dualCallDates.length);
   });
 
   it('does not assign OC on a date without a generated work shift', () => {

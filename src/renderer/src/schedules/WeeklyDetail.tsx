@@ -7,10 +7,18 @@ import {
   type MouseEvent,
 } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
-import { Dept, Role, type ScheduleSegment, type WeeklyAssignment, type WeeklySchedule } from '@app/types';
+import {
+  Dept,
+  Role,
+  sortStaffByDepartment,
+  type ScheduleSegment,
+  type WeeklyAssignment,
+  type WeeklySchedule,
+} from '@app/types';
 import { Button } from '../inputs/Button';
 import { TimePicker } from '../inputs/TimePicker';
 import { formatTime } from '../inputs/time';
+import { Dialog } from '../layout/Dialog';
 import { PageContent } from '../layout/PageContent';
 import { useToast } from '../layout/Toast';
 import { getSegmentWeeks } from '../../../weekly';
@@ -79,8 +87,18 @@ const departmentRows = (segment: ScheduleSegment) => [
     department: 'CHARGE' as const,
     room: null,
     sectionEnd: true,
+    sectionStart: true,
   },
 ];
+
+type DepartmentRow = ReturnType<typeof departmentRows>[number];
+
+type PendingUntrainedMove = {
+  key: string;
+  date: string;
+  department: DepartmentRow;
+  staffName: string;
+};
 
 export const WeeklyDetailPage = () => {
   const toast = useToast();
@@ -92,9 +110,11 @@ export const WeeklyDetailPage = () => {
   const [assignments, setAssignments] = useState<WeeklyAssignment[]>([]);
   const [draggedAssignmentKey, setDraggedAssignmentKey] = useState<string | null>(null);
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
-  const [invalidDropTargetKey, setInvalidDropTargetKey] = useState<string | null>(
+  const [warningDropTargetKey, setWarningDropTargetKey] = useState<string | null>(
     null,
   );
+  const [pendingUntrainedMove, setPendingUntrainedMove] =
+    useState<PendingUntrainedMove | null>(null);
   const [selected, setSelected] = useState<SelectedAssignment | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -179,7 +199,10 @@ export const WeeklyDetailPage = () => {
   const staffById = useMemo(
     () =>
       new Map(
-        (segment?.state.staffSnapshot ?? []).map((person) => [person.id, person]),
+        sortStaffByDepartment(segment?.state.staffSnapshot ?? []).map((person) => [
+          person.id,
+          person,
+        ]),
       ),
     [segment],
   );
@@ -210,13 +233,37 @@ export const WeeklyDetailPage = () => {
         const personA = staffById.get(a.staffId);
         const personB = staffById.get(b.staffId);
         return (
+          (personA?.firstName ?? '').localeCompare(personB?.firstName ?? '') ||
           (personA?.lastName ?? '').localeCompare(personB?.lastName ?? '') ||
-          (personA?.firstName ?? '').localeCompare(personB?.firstName ?? '')
+          a.staffId - b.staffId
         );
       });
     }
     return groups;
   }, [assignments, currentWeek, departments, staffById]);
+  const appGroupedAssignments = useMemo(
+    () =>
+      new Map(
+        [...groupedAssignments].map(([key, group]) => [
+          key,
+          [...group].sort((a, b) => {
+            const personA = staffById.get(a.staffId);
+            const personB = staffById.get(b.staffId);
+            return (
+              a.startTime.localeCompare(b.startTime) ||
+              (personA?.firstName ?? '').localeCompare(
+                personB?.firstName ?? '',
+              ) ||
+              (personA?.lastName ?? '').localeCompare(
+                personB?.lastName ?? '',
+              ) ||
+              a.staffId - b.staffId
+            );
+          }),
+        ]),
+      ),
+    [groupedAssignments, staffById],
+  );
 
   const openEditor = (
     event: MouseEvent<HTMLButtonElement>,
@@ -263,39 +310,98 @@ export const WeeklyDetailPage = () => {
         assignment.date === date &&
         (department === 'CHARGE'
           ? person.role === Role.ChargeNurse
-          : person.role !== Role.ChargeNurse &&
-            person.departments.includes(department)),
+          : person.role !== Role.ChargeNurse),
     );
   };
 
-  const handleAssignmentDrop = (
-    event: DragEvent<HTMLTableCellElement>,
+  const isUntrainedDrop = (
+    draggedKey: string | null,
     date: string,
-    department: (typeof departments)[number],
+    department: Dept | 'CHARGE',
   ) => {
-    event.preventDefault();
-    const key = event.dataTransfer.getData('text/plain') || draggedAssignmentKey;
-    if (!canDropAssignment(key, date, department.department) || !key) {
-      setDraggedAssignmentKey(null);
-      setDropTargetKey(null);
-      setInvalidDropTargetKey(null);
-      return;
-    }
+    if (!draggedKey || department === 'CHARGE') return false;
+    const assignment = assignments.find(
+      (candidate) => assignmentKey(candidate) === draggedKey,
+    );
+    const person = assignment && staffById.get(assignment.staffId);
+    return Boolean(
+      assignment &&
+        person &&
+        assignment.date === date &&
+        assignment.department !== department &&
+        !person.departments.includes(department),
+    );
+  };
 
+  const moveAssignment = (
+    key: string,
+    date: string,
+    department: DepartmentRow,
+  ) => {
     setAssignments((current) =>
       current.map((assignment) =>
         assignmentKey(assignment) === key
           ? {
               ...assignment,
+              date,
               department: department.department,
               room: department.room,
             }
           : assignment,
       ),
     );
+  };
+
+  const handleAssignmentDrop = (
+    event: DragEvent<HTMLTableCellElement>,
+    date: string,
+    department: DepartmentRow,
+  ) => {
+    event.preventDefault();
+    const key = event.dataTransfer.getData('text/plain') || draggedAssignmentKey;
+    if (!canDropAssignment(key, date, department.department) || !key) {
+      setDraggedAssignmentKey(null);
+      setDropTargetKey(null);
+      setWarningDropTargetKey(null);
+      return;
+    }
+
+    const assignment = assignments.find(
+      (candidate) => assignmentKey(candidate) === key,
+    );
+    const person = assignment && staffById.get(assignment.staffId);
+    const isMoving = Boolean(
+      assignment &&
+        (assignment.department !== department.department ||
+          assignment.room !== department.room),
+    );
+    if (
+      isMoving &&
+      person &&
+      isUntrainedDrop(key, date, department.department)
+    ) {
+      setPendingUntrainedMove({
+        key,
+        date,
+        department,
+        staffName: `${person.firstName} ${person.lastName}`,
+      });
+    } else {
+      moveAssignment(key, date, department);
+    }
     setDraggedAssignmentKey(null);
     setDropTargetKey(null);
-    setInvalidDropTargetKey(null);
+    setWarningDropTargetKey(null);
+  };
+
+  const confirmUntrainedMove = () => {
+    if (!pendingUntrainedMove) return;
+    moveAssignment(
+      pendingUntrainedMove.key,
+      pendingUntrainedMove.date,
+      pendingUntrainedMove.department,
+    );
+    setPendingUntrainedMove(null);
   };
 
   const confirmSchedule = async () => {
@@ -356,6 +462,117 @@ export const WeeklyDetailPage = () => {
       );
     }
   }, [currentWeek, dashboardAction, dashboardFilename, isLoading, segment]);
+
+  const renderAssignment = (
+    assignment: WeeklyAssignment,
+    interactive: boolean,
+  ) => {
+    const person = staffById.get(assignment.staffId);
+    if (!person) return null;
+    const key = assignmentKey(assignment);
+    const personLabel = (
+      <span className="weekly-assignment-person">
+        <span>
+          {person.firstName} {person.lastName.slice(0, 1)}.
+        </span>
+        {person.isLeader && (
+          <span
+            role="img"
+            className="weekly-marker weekly-marker-leader"
+            aria-label="Leader"
+            title="Leader"
+          />
+        )}
+        {person.inOrientation && (
+          <span
+            role="img"
+            className="weekly-marker weekly-marker-orientation"
+            aria-label="In orientation"
+            title="In orientation"
+          />
+        )}
+      </span>
+    );
+
+    if (!interactive) {
+      return (
+        <div key={key} className="weekly-assignment">
+          {personLabel}
+          <span className="weekly-assignment-time">
+            {formatTime(assignment.startTime)}
+          </span>
+        </div>
+      );
+    }
+
+    if (selected?.key === key) {
+      return (
+        <div
+          key={key}
+          className="weekly-assignment weekly-assignment-editing"
+        >
+          {personLabel}
+          <TimePicker
+            name="weekly-start-time"
+            label={`Start time · ${selected.name}`}
+            value={selected.time}
+            inline
+            openOnMount
+            popoverAnchorLeft={selected.left}
+            className="weekly-assignment-time time-picker-inline"
+            onChange={updateStartTime}
+            onCancel={closeEditor}
+          />
+        </div>
+      );
+    }
+
+    return (
+      <button
+        key={key}
+        type="button"
+        draggable
+        className={`weekly-assignment${draggedAssignmentKey === key ? ' weekly-assignment-dragging' : ''}`}
+        onDragStart={(event) => {
+          event.dataTransfer.setData('text/plain', key);
+          event.dataTransfer.effectAllowed = 'move';
+          setDraggedAssignmentKey(key);
+          setSelected(null);
+        }}
+        onDragEnd={() => {
+          setDraggedAssignmentKey(null);
+          setDropTargetKey(null);
+          setWarningDropTargetKey(null);
+        }}
+        onClick={(event) => openEditor(event, assignment)}
+        aria-label={`Edit ${person.firstName} ${person.lastName} start time for ${weekdayLabel(assignment.date)}, ${dateLabel(assignment.date)}`}
+      >
+        {personLabel}
+        <span className="weekly-assignment-time">
+          {formatTime(assignment.startTime)}
+        </span>
+      </button>
+    );
+  };
+
+  const renderAssignmentList = (
+    list: WeeklyAssignment[],
+    className: string,
+    interactive: boolean,
+    warningLabel?: string,
+  ) => (
+    <div className={`weekly-assignment-list ${className}`}>
+      {warningLabel && (
+        <span
+          role="img"
+          className="weekly-drop-warning bi bi-exclamation-triangle-fill"
+          aria-label={warningLabel}
+          title={warningLabel}
+        />
+      )}
+      {list.map((assignment) => renderAssignment(assignment, interactive))}
+    </div>
+  );
 
   return (
     <PageContent
@@ -425,41 +642,61 @@ export const WeeklyDetailPage = () => {
                 {departments.map((department) => (
                   <tr
                     key={department.key}
-                    className={department.sectionEnd ? 'weekly-section-divider' : ''}
+                    className={[
+                      department.sectionEnd ? 'weekly-section-divider' : '',
+                      'sectionStart' in department && department.sectionStart
+                        ? 'weekly-section-start'
+                        : '',
+                    ].filter(Boolean).join(' ')}
                   >
                     <th scope="row">{department.label}</th>
                     {currentWeek.dates.map((date, index) => {
                       const dayAssignments =
-                        groupedAssignments.get(`${department.key}:${date}`) ?? [];
-                      const invalidDepartmentMessage =
-                        draggedAssignment?.date === date &&
-                        draggedPerson &&
-                        !canDropAssignment(draggedAssignmentKey, date, department.department)
-                          ? `${draggedPerson.firstName} ${draggedPerson.lastName} can't be assigned to ${department.department === 'CHARGE' ? 'CHARGE' : fmtDept(department.department)}`
+                        appGroupedAssignments.get(`${department.key}:${date}`) ?? [];
+                      const targetKey = `${department.key}:${date}`;
+                      const isUntrainedTarget =
+                        canDropAssignment(
+                          draggedAssignmentKey,
+                          date,
+                          department.department,
+                        ) &&
+                        isUntrainedDrop(
+                          draggedAssignmentKey,
+                          date,
+                          department.department,
+                        );
+                      const warningLabel =
+                        isUntrainedTarget && draggedPerson
+                          ? `Warning: ${draggedPerson.firstName} ${draggedPerson.lastName} is not trained in ${
+                              department.department === 'CHARGE'
+                                ? 'CHARGE'
+                                : fmtDept(department.department)
+                            }`
                           : undefined;
                       return (
                         <td
                           key={date}
                           className={[
                             index % 2 === 1 ? 'weekly-day-shaded' : '',
-                            dropTargetKey === `${department.key}:${date}`
-                              ? 'weekly-drop-target'
-                              : '',
+                            dropTargetKey === targetKey ? 'weekly-drop-target' : '',
                           ].filter(Boolean).join(' ')}
                           onDragOver={(event) => {
-                            const targetKey = `${department.key}:${date}`;
-                            if (canDropAssignment(draggedAssignmentKey, date, department.department)) {
+                            if (
+                              canDropAssignment(
+                                draggedAssignmentKey,
+                                date,
+                                department.department,
+                              )
+                            ) {
                               event.preventDefault();
                               event.dataTransfer.dropEffect = 'move';
                               setDropTargetKey(targetKey);
-                              setInvalidDropTargetKey(null);
-                            } else if (invalidDepartmentMessage) {
-                              event.dataTransfer.dropEffect = 'none';
-                              setDropTargetKey(null);
-                              setInvalidDropTargetKey(targetKey);
+                              setWarningDropTargetKey(
+                                isUntrainedTarget ? targetKey : null,
+                              );
                             } else {
                               setDropTargetKey(null);
-                              setInvalidDropTargetKey(null);
+                              setWarningDropTargetKey(null);
                             }
                           }}
                           onDragLeave={(event) => {
@@ -469,102 +706,26 @@ export const WeeklyDetailPage = () => {
                               !event.currentTarget.contains(relatedTarget)
                             ) {
                               setDropTargetKey(null);
-                              setInvalidDropTargetKey(null);
+                              setWarningDropTargetKey(null);
                             }
                           }}
                           onDrop={(event) =>
                             handleAssignmentDrop(event, date, department)
                           }
                         >
-                          <div
-                            className={[
-                              'weekly-assignment-list',
-                              invalidDropTargetKey === `${department.key}:${date}`
-                                ? 'weekly-drop-not-allowed'
-                                : '',
-                            ].filter(Boolean).join(' ')}
-                            data-tooltip={
-                              invalidDropTargetKey === `${department.key}:${date}`
-                                ? invalidDepartmentMessage
-                                : undefined
-                            }
-                          >
-                            {dayAssignments.map((assignment) => {
-                              const person = staffById.get(assignment.staffId);
-                              if (!person) return null;
-                              const key = assignmentKey(assignment);
-                              const personLabel = (
-                                <span className="weekly-assignment-person">
-                                  <span>
-                                    {person.firstName} {person.lastName.slice(0, 1)}.
-                                  </span>
-                                  {person.isLeader && (
-                                    <span
-                                      role="img"
-                                      className="weekly-marker weekly-marker-leader"
-                                      aria-label="Leader"
-                                      title="Leader"
-                                    />
-                                  )}
-                                  {person.inOrientation && (
-                                    <span
-                                      role="img"
-                                      className="weekly-marker weekly-marker-orientation"
-                                      aria-label="In orientation"
-                                      title="In orientation"
-                                    />
-                                  )}
-                                </span>
-                              );
-                              if (selected?.key === key) {
-                                return (
-                                  <div
-                                    key={key}
-                                    className="weekly-assignment weekly-assignment-editing"
-                                  >
-                                    {personLabel}
-                                    <TimePicker
-                                      name="weekly-start-time"
-                                      label={`Start time · ${selected.name}`}
-                                      value={selected.time}
-                                      inline
-                                      openOnMount
-                                      popoverAnchorLeft={selected.left}
-                                      className="weekly-assignment-time time-picker-inline"
-                                      onChange={updateStartTime}
-                                      onCancel={closeEditor}
-                                    />
-                                  </div>
-                                );
-                              }
-                              return (
-                                <button
-                                  key={key}
-                                  type="button"
-                                  draggable
-                                  className={`weekly-assignment${draggedAssignmentKey === key ? ' weekly-assignment-dragging' : ''}`}
-                                  onDragStart={(event) => {
-                                    event.dataTransfer.setData('text/plain', key);
-                                    event.dataTransfer.effectAllowed = 'move';
-                                    setDraggedAssignmentKey(key);
-                                    setSelected(null);
-                                  }}
-                                  onDragEnd={() => {
-                                    setDraggedAssignmentKey(null);
-                                    setDropTargetKey(null);
-                                    setInvalidDropTargetKey(null);
-                                  }}
-                                  onClick={(event) => openEditor(event, assignment)}
-                                  aria-label={`Edit ${person.firstName} ${person.lastName} start time for ${weekdayLabel(date)}, ${dateLabel(date)}`}
-                                >
-                                  {personLabel}
-                                  <span className="weekly-assignment-time">
-                                    {formatTime(assignment.startTime)}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
+                          {renderAssignmentList(
+                            dayAssignments,
+                            'weekly-assignment-list-screen',
+                            true,
+                            warningDropTargetKey === targetKey
+                              ? warningLabel
+                              : undefined,
+                          )}
+                          {renderAssignmentList(
+                            groupedAssignments.get(targetKey) ?? [],
+                            'weekly-assignment-list-print',
+                            false,
+                          )}
                         </td>
                       );
                     })}
@@ -573,7 +734,6 @@ export const WeeklyDetailPage = () => {
               </tbody>
             </table>
           </div>
-          {error && <p role="alert">{error}</p>}
           {error && <p role="alert">{error}</p>}
           <div className="weekly-print-actions flex justify-end">
             <Button
@@ -588,7 +748,22 @@ export const WeeklyDetailPage = () => {
       ) : (
         <p role="alert">{error ?? 'This weekly schedule could not be found.'}</p>
       )}
-
+      <Dialog
+        open={pendingUntrainedMove !== null}
+        onCancel={() => setPendingUntrainedMove(null)}
+        onConfirm={confirmUntrainedMove}
+        title="Confirm untrained assignment"
+      >
+        {pendingUntrainedMove && (
+          <p>
+            {pendingUntrainedMove.staffName} is not trained in{' '}
+            {pendingUntrainedMove.department.department === 'CHARGE'
+              ? 'CHARGE'
+              : fmtDept(pendingUntrainedMove.department.department)}.
+            {' '}Are you sure you want to move them here?
+          </p>
+        )}
+      </Dialog>
     </PageContent>
   );
 };

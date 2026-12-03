@@ -1,6 +1,7 @@
 import {
   Dept,
   Emp,
+  Role,
   type FmlaEntry,
   type SegmentShift,
   type Staff,
@@ -19,6 +20,7 @@ export type AutoOnCallSchedule = {
 };
 
 export const isOnCallEligible = (person: Staff): boolean =>
+  person.canTakeCall === true &&
   !person.inOrientation &&
   person.employment !== Emp.PRN &&
   (person.departments.includes(Dept.PACU) ||
@@ -127,8 +129,8 @@ export const getAutoOnCallSchedule = (
   );
   const datesByPerson = new Map<number, Set<string>>();
   const weeksByPerson = new Map<number, Set<number>>();
-  const departmentCounts = new Map<number, Record<Dept.PACU | Dept.PROC, number>>();
   const weekendCounts = new Map<number, number>();
+  const weekendStaff = new Set<number>();
   const weekendOnCall = weeks.map((weekDates, index) => {
     const availableStaff = getWeekendOnCallEligibleStaff(
       orderedStaff,
@@ -137,13 +139,16 @@ export const getAutoOnCallSchedule = (
       ptoDates,
       fmlaEntries,
     )
-      .filter(
-        (person) =>
-            (weekendCounts.get(person.id) ?? 0) +
-              (datesByPerson.get(person.id)?.size ?? 0) +
-              2 <=
-              (targets.get(person.id) ?? 0),
-      )
+      .filter((person) => {
+        const assignedShifts =
+          (weekendCounts.get(person.id) ?? 0) +
+          (datesByPerson.get(person.id)?.size ?? 0);
+        return (
+          !weekendStaff.has(person.id) &&
+          assignedShifts + 2 <=
+            (targets.get(person.id) ?? 0)
+        );
+      })
       .sort((a, b) => {
         const aTarget = targets.get(a.id) ?? 1;
         const bTarget = targets.get(b.id) ?? 1;
@@ -163,6 +168,7 @@ export const getAutoOnCallSchedule = (
       });
     const person = availableStaff[0];
     if (person) {
+      weekendStaff.add(person.id);
       weekendCounts.set(person.id, (weekendCounts.get(person.id) ?? 0) + 2);
     }
     return {
@@ -185,18 +191,13 @@ export const getAutoOnCallSchedule = (
     const assignedWeeks = weeksByPerson.get(person.id) ?? new Set<number>();
     assignedWeeks.add(weekIndex(startDate, date));
     weeksByPerson.set(person.id, assignedWeeks);
-    const counts = departmentCounts.get(person.id) ?? {
-      [Dept.PACU]: 0,
-      [Dept.PROC]: 0,
-    };
-    counts[department] += 1;
-    departmentCounts.set(person.id, counts);
   };
 
-  const choosePerson = (
+  const getCandidates = (
     date: string,
     department: Dept.PACU | Dept.PROC,
-  ): Staff | undefined =>
+    role: Role.Nurse | Role.Tech,
+  ): Staff[] =>
     orderedStaff
       .filter((person) => {
         const target = targets.get(person.id) ?? 0;
@@ -207,6 +208,7 @@ export const getAutoOnCallSchedule = (
           target > totalAssigned &&
           !assignedDates?.has(date) &&
           workKeys.has(cellKey(person.id, date)) &&
+          person.role === role &&
           person.departments.includes(department)
         );
       })
@@ -225,54 +227,33 @@ export const getAutoOnCallSchedule = (
           ((a.id * 31 + currentWeek * 17) % 997) -
             ((b.id * 31 + currentWeek * 17) % 997)
         );
-      })[0];
+      });
+
+  const choosePerson = (
+    date: string,
+    department: Dept.PACU | Dept.PROC,
+    role: Role.Nurse | Role.Tech,
+  ): Staff | undefined => getCandidates(date, department, role)[0];
 
   for (const date of dates) {
-    for (const department of [Dept.PACU, Dept.PROC] as const) {
-      const person = choosePerson(date, department);
+    const nurseSlots: Array<{
+      department: Dept.PACU | Dept.PROC;
+      role: Role.Nurse;
+    }> = [
+      { department: Dept.PROC, role: Role.Nurse },
+      { department: Dept.PACU, role: Role.Nurse },
+    ];
+    nurseSlots.sort(
+      (a, b) =>
+        getCandidates(date, a.department, a.role).length -
+        getCandidates(date, b.department, b.role).length,
+    );
+    for (const { department, role } of nurseSlots) {
+      const person = choosePerson(date, department, role);
       if (person) assign(person, date, department);
     }
-  }
-
-  for (const person of orderedStaff) {
-    const target = targets.get(person.id) ?? 0;
-    const availableDates = dates
-      .filter(
-        (date) =>
-          workKeys.has(cellKey(person.id, date)) &&
-          !datesByPerson.get(person.id)?.has(date),
-      )
-      .sort((a, b) => a.localeCompare(b));
-    while (
-      (datesByPerson.get(person.id)?.size ?? 0) +
-        (weekendCounts.get(person.id) ?? 0) <
-      target
-    ) {
-      const assignedWeeks = weeksByPerson.get(person.id) ?? new Set<number>();
-      const date =
-        availableDates.find(
-          (candidate) =>
-            !assignedWeeks.has(weekIndex(startDate, candidate)),
-        ) ?? availableDates[0];
-      if (!date) break;
-
-      const counts = departmentCounts.get(person.id) ?? {
-        [Dept.PACU]: 0,
-        [Dept.PROC]: 0,
-      };
-      const canPacu = person.departments.includes(Dept.PACU);
-      const canProc = person.departments.includes(Dept.PROC);
-      const department =
-        canPacu && canProc
-          ? counts[Dept.PACU] <= counts[Dept.PROC]
-            ? Dept.PACU
-            : Dept.PROC
-          : canPacu
-            ? Dept.PACU
-            : Dept.PROC;
-      assign(person, date, department);
-      availableDates.splice(availableDates.indexOf(date), 1);
-    }
+    const tech = choosePerson(date, Dept.PROC, Role.Tech);
+    if (tech) assign(tech, date, Dept.PROC);
   }
 
   return { onCall, onCallDepartments, weekendOnCall };

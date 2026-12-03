@@ -35,6 +35,7 @@ type StaffRow = {
   preferredWorkingDays: string;
   isLeader: number;
   inOrientation: number;
+  canTakeCall: number;
 };
 
 type SegmentRow = {
@@ -122,6 +123,8 @@ function assertValidStaff(
     !isPreferredWorkingDays(staff.preferredWorkingDays, staff.employment) ||
     typeof staff.isLeader !== 'boolean' ||
     typeof staff.inOrientation !== 'boolean' ||
+    (staff.canTakeCall !== undefined &&
+      typeof staff.canTakeCall !== 'boolean') ||
     !Array.isArray(staff.ipcIds) ||
     !staff.ipcIds.every((id) => Number.isSafeInteger(id) && id > 0) ||
     new Set(staff.ipcIds).size !== staff.ipcIds.length
@@ -136,8 +139,17 @@ const listStaff = (): Staff[] => {
       `SELECT id, first_name AS firstName, last_name AS lastName, title,
               role, employment, departments, start_time AS startTime,
               preferred_working_days AS preferredWorkingDays,
-              is_leader AS isLeader, in_orientation AS inOrientation
-       FROM staff ORDER BY id DESC`,
+              is_leader AS isLeader, in_orientation AS inOrientation,
+              can_take_call AS canTakeCall
+       FROM staff
+       ORDER BY
+         CASE
+           WHEN role = ${Role.ChargeNurse} THEN 0
+           WHEN employment = ${Emp.PRN} THEN 2
+           WHEN role = ${Role.Nurse} THEN 1
+           ELSE 3
+         END,
+         first_name COLLATE NOCASE, last_name COLLATE NOCASE, id`,
     )
     .all() as StaffRow[];
   const conflicts = database
@@ -174,6 +186,7 @@ const listStaff = (): Staff[] => {
         preferredWorkingDays?.some(Boolean) ? preferredWorkingDays : undefined,
       isLeader: Boolean(row.isLeader),
       inOrientation: Boolean(row.inOrientation),
+      canTakeCall: Boolean(row.canTakeCall),
       ipcIds: conflictsByStaffId.get(row.id) ?? [],
     };
   });
@@ -334,8 +347,7 @@ function assertValidWeeklyAssignments(
       !isWeeklyDepartment(item.department) ||
       (item.department === 'CHARGE'
         ? staffer.role !== Role.ChargeNurse || item.room !== null
-        : staffer.role === Role.ChargeNurse ||
-          !staffer.departments.includes(item.department)) ||
+        : staffer.role === Role.ChargeNurse) ||
       !validRoom ||
       typeof item.startTime !== 'string' ||
       !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(item.startTime) ||
@@ -385,8 +397,9 @@ const saveStaff = (staff: Omit<Staff, 'id'>, id?: number): Staff => {
         .prepare(
           `INSERT INTO staff
             (first_name, last_name, title, role, employment, departments,
-             start_time, preferred_working_days, is_leader, in_orientation)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             start_time, preferred_working_days, is_leader, in_orientation,
+             can_take_call)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           staff.firstName.trim(),
@@ -399,6 +412,7 @@ const saveStaff = (staff: Omit<Staff, 'id'>, id?: number): Staff => {
           JSON.stringify(staff.preferredWorkingDays ?? []),
           Number(staff.isLeader),
           Number(staff.inOrientation),
+          Number(staff.canTakeCall ?? false),
         );
       staffId = Number(result.lastInsertRowid);
     } else {
@@ -412,7 +426,8 @@ const saveStaff = (staff: Omit<Staff, 'id'>, id?: number): Staff => {
           `UPDATE staff
            SET first_name = ?, last_name = ?, title = ?, role = ?,
                employment = ?, departments = ?, start_time = ?,
-               preferred_working_days = ?, is_leader = ?, in_orientation = ?
+               preferred_working_days = ?, is_leader = ?, in_orientation = ?,
+               can_take_call = ?
            WHERE id = ?`,
         )
         .run(
@@ -426,6 +441,7 @@ const saveStaff = (staff: Omit<Staff, 'id'>, id?: number): Staff => {
           JSON.stringify(staff.preferredWorkingDays ?? []),
           Number(staff.isLeader),
           Number(staff.inOrientation),
+          Number(staff.canTakeCall ?? false),
           staffId,
         );
     }
@@ -553,6 +569,7 @@ app.whenReady().then(() => {
       start_time TEXT NOT NULL DEFAULT '07:00',
       is_leader INTEGER NOT NULL DEFAULT 0,
       in_orientation INTEGER NOT NULL DEFAULT 0,
+      can_take_call INTEGER NOT NULL DEFAULT 0,
       preferred_working_days TEXT NOT NULL DEFAULT '[]'
     )
   `);
@@ -569,6 +586,7 @@ app.whenReady().then(() => {
     ['start_time', "TEXT NOT NULL DEFAULT '07:00'"],
     ['is_leader', 'INTEGER NOT NULL DEFAULT 0'],
     ['in_orientation', 'INTEGER NOT NULL DEFAULT 0'],
+    ['can_take_call', 'INTEGER NOT NULL DEFAULT 0'],
     ['preferred_working_days', "TEXT NOT NULL DEFAULT '[]'"],
   ] as const;
   for (const [column, definition] of staffMigrations) {
@@ -812,7 +830,10 @@ app.whenReady().then(() => {
           ...existing.state,
           step: 'review',
           shifts: state.shifts,
+          ptoDates: state.ptoDates,
           onCall: state.onCall,
+          onCallDepartments: state.onCallDepartments,
+          weekendOnCall: state.weekendOnCall,
           hasManualEdits: state.hasManualEdits,
         };
         const changedWeekStarts = getChangedWeekStarts(existing, updatedState);

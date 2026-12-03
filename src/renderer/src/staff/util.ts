@@ -56,6 +56,7 @@ export const staffFormSchema = yup
       ),
     isLeader: yup.boolean().required(),
     inOrientation: yup.boolean().required(),
+    canTakeCall: yup.boolean().required(),
     ipcIds: yup.array().of(yup.number().integer().required()).required(),
   })
   .test(
@@ -89,6 +90,7 @@ export const staffToForm = (staff: Staff): StaffFormData => {
 
   return {
     ...staff,
+    canTakeCall: staff.canTakeCall ?? false,
     preferredWorkingDays:
       staff.preferredWorkingDays ?? Array.from({ length: 7 }, () => false),
     isProc: depts.includes(Dept.PROC),
@@ -117,6 +119,7 @@ export const formToStaff = (form: StaffFormData): Omit<Staff, 'id'> => {
       : {}),
     isLeader: form.isLeader,
     inOrientation: form.inOrientation,
+    canTakeCall: form.canTakeCall,
     ipcIds: form.ipcIds,
   };
 };

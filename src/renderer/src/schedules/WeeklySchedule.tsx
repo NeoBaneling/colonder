@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
-import type { ScheduleSegment, Settings, Staff } from '@app/types';
+import { sortStaffByDepartment, type ScheduleSegment, type Settings, type Staff } from '@app/types';
 import { Button } from '../inputs/Button';
 import { PageContent } from '../layout/PageContent';
 
@@ -69,7 +69,7 @@ export const WeeklySchedulePage = () => {
       .then(([savedSettings, savedStaff, savedSegments]) => {
         if (!active) return;
         setSettings(savedSettings);
-        setStaff(savedStaff);
+        setStaff(sortStaffByDepartment(savedStaff));
         setSegments(savedSegments.filter((segment) => segment.status === 'confirmed'));
         const first = savedSegments
           .filter((segment) => segment.status === 'confirmed')
@@ -128,7 +128,9 @@ export const WeeklySchedulePage = () => {
 
   const displayedRows = useMemo(() => {
     if (!settings || !segments.length) return [] as Array<{ department: string; values: string[] }>;
-    const allPeople = staff.filter((person) => person.startTime);
+    const allPeople = sortStaffByDepartment(
+      staff.filter((person) => person.startTime),
+    );
     const values = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
     return allPeople.slice(0, 5).map((person) => ({
       department: `${person.firstName} ${person.lastName.slice(0, 1)}.`,

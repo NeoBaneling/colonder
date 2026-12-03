@@ -18,6 +18,7 @@ import {
   Dept,
   Emp,
   Role,
+  sortStaffByDepartment,
   type FmlaEntry,
   type ScheduleSegment,
   type SegmentState,
@@ -120,24 +121,6 @@ const weekGroups = (dates: string[], startDate: string) => {
   }
   return groups;
 };
-
-const sortedStaff = (staff: Staff[]): Staff[] =>
-  [...staff].sort((a, b) => {
-    const category = (person: Staff) =>
-      person.role === Role.ChargeNurse
-        ? 0
-        : person.employment === Emp.PRN
-          ? 2
-          : person.role === Role.Nurse
-            ? 1
-            : 3;
-    const categoryDiff = category(a) - category(b);
-    if (categoryDiff !== 0) return categoryDiff;
-    return (
-      a.firstName.localeCompare(b.firstName) ||
-      a.lastName.localeCompare(b.lastName)
-    );
-  });
 
 const weekdayDate = (date: string): string =>
   new Intl.DateTimeFormat('en-US', {
@@ -290,7 +273,7 @@ const InputGrid = ({
   const [paintValue, setPaintValue] = useState<boolean | null>(null);
   const [isScrolled, setIsScrolled] = useState(false);
   const groups = weekGroups(dates, startDate);
-  const people = sortedStaff(staff);
+  const people = sortStaffByDepartment(staff);
 
   return (
     <section
@@ -455,12 +438,10 @@ const GeneratorPage = () => {
   const [ptoModeInitialDates, setPtoModeInitialDates] = useState<
     string[] | null
   >(null);
-  const [ptoModeInitialManualEdits, setPtoModeInitialManualEdits] =
-    useState(false);
-  const [showPtoRecalculate, setShowPtoRecalculate] = useState(false);
-  const [isRecalculatingPto, setIsRecalculatingPto] = useState(false);
   const [paintPtoValue, setPaintPtoValue] = useState<boolean | null>(null);
   const [onCallPopupKey, setOnCallPopupKey] = useState<string | null>(null);
+  const [ptoPopupKey, setPtoPopupKey] = useState<string | null>(null);
+  const ptoPointerState = useRef<{ key: string; wasPto: boolean } | null>(null);
   const [weekendPopupWeek, setWeekendPopupWeek] = useState<string | null>(null);
   const [pendingOnCallWarning, setPendingOnCallWarning] = useState<{
     staffId: number;
@@ -689,7 +670,7 @@ const GeneratorPage = () => {
     [settings, state],
   );
   const people = useMemo(
-    () => sortedStaff(state?.staffSnapshot ?? staff ?? []),
+    () => sortStaffByDepartment(state?.staffSnapshot ?? staff ?? []),
     [staff, state?.staffSnapshot],
   );
   const prnStaff = useMemo(
@@ -983,38 +964,52 @@ const GeneratorPage = () => {
   const startPtoMode = () => {
     if (!state) return;
     setPtoModeInitialDates([...state.ptoDates]);
-    setPtoModeInitialManualEdits(state.hasManualEdits);
     setPtoMode(true);
     setOnCallMode(false);
     setSelectedWork(null);
     setOnCallPopupKey(null);
+    setPtoPopupKey(null);
     setWeekendPopupWeek(null);
   };
 
-  const requestPtoRecalculation = () => {
+  const exitPtoMode = () => {
     setPtoMode(false);
     setSelectedWork(null);
-    if (ptoChanges === 0) {
-      setPtoModeInitialDates(null);
-      setShowPtoRecalculate(false);
-      return;
-    }
-    setShowPtoRecalculate(true);
+    setPtoPopupKey(null);
+    setPtoModeInitialDates(null);
   };
 
-  const setReviewPto = (key: string, value: boolean) => {
+  const setReviewPto = (key: string) => {
     setIsDirty(true);
     setState((current) => {
       if (!current) return current;
       const ptoDates = new Set(current.ptoDates);
-      if (value) ptoDates.add(key);
-      else ptoDates.delete(key);
+      if (ptoDates.has(key)) return current;
+      ptoDates.add(key);
+      const separator = key.indexOf(':');
+      const staffId = Number(key.slice(0, separator));
+      const date = key.slice(separator + 1);
+      const shifts = current.shifts.filter(
+        (shift) =>
+          shift.staffId !== staffId ||
+          shift.date !== date ||
+          (shift.kind !== 'work' && shift.kind !== 'pto'),
+      );
+      shifts.push({
+        staffId,
+        date,
+        kind: 'pto',
+        countsTowardTargets: false,
+      });
+      const onCall = current.onCall.filter((callKey) => callKey !== key);
+      const onCallDepartments = { ...(current.onCallDepartments ?? {}) };
+      delete onCallDepartments[key];
       const weekendOnCall = (current.weekendOnCall ?? []).map((assignment) =>
         assignment.staffId !== null &&
         hasWeekendBoundaryLeave(
           assignment.staffId,
           assignment.weekStart,
-          current.shifts,
+          shifts,
           [...ptoDates],
           current.fmlaEntries,
         )
@@ -1024,90 +1019,59 @@ const GeneratorPage = () => {
       return {
         ...current,
         ptoDates: [...ptoDates],
+        shifts,
+        onCall,
+        onCallDepartments,
         weekendOnCall,
         hasManualEdits: true,
       };
     });
   };
 
-  const keepEditingPto = () => {
-    setShowPtoRecalculate(false);
-    setPtoMode(true);
-  };
-
-  const discardPtoChanges = () => {
-    if (state && ptoModeInitialDates) {
-      setState({
-        ...state,
-        ptoDates: ptoModeInitialDates,
-        hasManualEdits: ptoModeInitialManualEdits,
-      });
-    }
-    setPtoModeInitialDates(null);
-    setPtoMode(false);
-    setShowPtoRecalculate(false);
-  };
-
-  const recalculateAroundPto = () => {
-    if (!state) return;
-    const changedDates = ptoModeInitialDates
-      ? ptoChangeCount(ptoModeInitialDates, state.ptoDates)
-      : 0;
-    setShowPtoRecalculate(false);
-    setPtoMode(false);
-    setSelectedWork(null);
-    setIsWorking(true);
-    setIsRecalculatingPto(true);
-    setView('generating');
-    window.setTimeout(() => {
-      try {
-        const recalculated: SegmentState = {
-          ...state,
-          step: 'review',
-          shifts: generateSegmentShifts(
-            state.staffSnapshot,
-            getSegmentDates(
-              state.startDate,
-              state.settingsSnapshot.workingDays,
-            ),
-            state.ptoDates,
-            state.prnDates,
-            state.startDate,
-            state.seed,
-            state.fmlaEntries,
-            state.settingsSnapshot.procRooms,
-          ),
-          onCall: [],
-          onCallDepartments: {},
-          weekendOnCall: [],
-          onCallManuallyEdited: false,
-          onCallAutoApplied: false,
-          hasManualEdits: false,
-        };
-        setState(recalculated);
-        setUndoStack([]);
-        setRedoStack([]);
-        setOnCallPopupKey(null);
-        setWeekendPopupWeek(null);
-        setPtoModeInitialDates(null);
-        setView('review');
-        toast.success(
-          'Schedule recalculated',
-          `${changedDates} PTO ${changedDates === 1 ? 'change' : 'changes'} applied.`,
-        );
-      } catch (reason) {
-        const message =
-          reason instanceof Error
-            ? reason.message
-            : 'Unable to recalculate the schedule.';
-        setSavingError(message);
-        setView('review');
-        toast.failure("Couldn't recalculate schedule", message);
-      } finally {
-        setIsWorking(false);
-        setIsRecalculatingPto(false);
+  const setReviewPtoStatus = (
+    key: string,
+    status: 'work' | 'off',
+  ) => {
+    setIsDirty(true);
+    setState((current) => {
+      if (!current) return current;
+      const separator = key.indexOf(':');
+      const staffId = Number(key.slice(0, separator));
+      const date = key.slice(separator + 1);
+      if (
+        getFmlaCellKeys(current.fmlaEntries, [date]).has(key)
+      ) {
+        return current;
       }
-    }, 350);
+      const ptoDates = current.ptoDates.filter((ptoKey) => ptoKey !== key);
+      const person = current.staffSnapshot.find(
+        (member) => member.id === staffId,
+      );
+      const shifts = current.shifts.filter(
+        (shift) =>
+          shift.staffId !== staffId ||
+          shift.date !== date ||
+          (shift.kind !== 'work' && shift.kind !== 'pto'),
+      );
+      if (status === 'work' && person) {
+        shifts.push({
+          staffId,
+          date,
+          kind: 'work',
+          countsTowardTargets:
+            person.employment !== Emp.PRN &&
+            person.role !== Role.ChargeNurse &&
+            !person.inOrientation,
+        });
+      }
+      return {
+        ...current,
+        ptoDates,
+        shifts,
+        hasManualEdits: true,
+      };
+    });
+    setPtoPopupKey(null);
   };
 
   const setOnCallAssignment = (
@@ -1897,14 +1861,10 @@ const GeneratorPage = () => {
                 aria-hidden='true'
               />
               <h2>
-                {isRecalculatingPto
-                  ? 'Recalculating around the new PTO…'
-                  : 'Building your schedule…'}
+                Building your schedule…
               </h2>
               <p className='text-sm!'>
-                {isRecalculatingPto
-                  ? 'Balancing daily counts. This takes a few seconds.'
-                  : 'Balancing coverage across six weeks.'}
+                Balancing coverage across six weeks.
               </p>
             </div>
           )}
@@ -2037,15 +1997,16 @@ const GeneratorPage = () => {
                 </section>
               )}
 
-              {(ptoMode || showPtoRecalculate) && (
+              {ptoMode && (
                 <section className='pto-banner' aria-label='PTO mode'>
                   <div className='pto-banner-title'>
                     <img src={palmTree} alt='' aria-hidden='true' />
                     <strong>PTO mode</strong>
                   </div>
                   <p className='pto-banner-instructions'>
-                    Click any day to mark or clear PTO. It replaces working and
-                    on-call days. FMLA days are locked.
+                    Select a day to mark PTO. Select a PTO day to choose
+                    whether the staff member should work or be off. FMLA days
+                    are locked.
                   </p>
                   <div className='pto-banner-controls'>
                     <span className='pto-change-count'>
@@ -2059,7 +2020,7 @@ const GeneratorPage = () => {
                         aria-label='Turn off PTO mode'
                         aria-checked={ptoMode}
                         className='oncall-mode-switch'
-                        onClick={requestPtoRecalculation}
+                        onClick={exitPtoMode}
                       >
                         <span />
                       </button>
@@ -2179,6 +2140,7 @@ const GeneratorPage = () => {
                           const isSelected =
                             selectedWork?.staffId === person.id &&
                             selectedWork.date === date;
+                          const isPtoPopupOpen = ptoPopupKey === key;
                           const sameWeek =
                             selectedWork !== null &&
                             weekIndex(state.startDate, selectedWork.date) ===
@@ -2227,13 +2189,16 @@ const GeneratorPage = () => {
                                     ptoMode ? isPto : isSelected || isOnCall
                                   }
                                   aria-haspopup={
-                                    shouldShowDepartmentPopup
+                                    (ptoMode && isPto) ||
+                                    (onCallMode && shouldShowDepartmentPopup)
                                       ? 'dialog'
                                       : undefined
                                   }
                                   aria-expanded={
-                                    shouldShowDepartmentPopup &&
-                                    onCallPopupKey === key
+                                    isPtoPopupOpen ||
+                                    (onCallMode &&
+                                      shouldShowDepartmentPopup &&
+                                      onCallPopupKey === key)
                                   }
                                   disabled={!enabled}
                                   data-grid-row={rowIndex}
@@ -2241,30 +2206,50 @@ const GeneratorPage = () => {
                                   className={`schedule-cell ${showPto ? 'schedule-cell-pto' : ''} ${isFmla ? 'schedule-cell-fmla' : ''} ${showWork && !isPto ? 'schedule-cell-work' : ''} ${showOnCall ? `schedule-cell-oncall ${callDepartment === Dept.PACU ? 'schedule-cell-oncall-pacu' : 'schedule-cell-oncall-proc'}` : ''} ${isSelected ? 'schedule-cell-selected' : ''} ${isSwapTarget ? 'schedule-cell-target' : ''} ${!onCallMode && isPrn && !ptoMode ? 'schedule-cell-disabled' : ''}`}
                                   onPointerDown={(event) => {
                                     if (
+                                      ptoMode &&
+                                      event.button === 0 &&
+                                      !isFmla
+                                    ) {
+                                      ptoPointerState.current = {
+                                        key,
+                                        wasPto: isPto,
+                                      };
+                                    }
+                                    if (
                                       !ptoMode ||
                                       event.button !== 0 ||
-                                      isFmla
+                                      isFmla ||
+                                      isPto
                                     ) {
                                       return;
                                     }
                                     event.preventDefault();
-                                    const nextValue = !isPto;
-                                    setPaintPtoValue(nextValue);
-                                    setReviewPto(key, nextValue);
+                                    setPtoPopupKey(null);
+                                    setPaintPtoValue(true);
+                                    setReviewPto(key);
                                   }}
                                   onPointerEnter={() => {
                                     if (
                                       ptoMode &&
                                       !isFmla &&
-                                      paintPtoValue !== null
+                                      paintPtoValue === true &&
+                                      !isPto
                                     ) {
-                                      setReviewPto(key, paintPtoValue);
+                                      setReviewPto(key);
                                     }
                                   }}
                                   onClick={(event) => {
                                     if (ptoMode && !isFmla) {
-                                      if (event.detail === 0) {
-                                        setReviewPto(key, !isPto);
+                                      const wasPto =
+                                        event.detail > 0 &&
+                                        ptoPointerState.current?.key === key
+                                          ? ptoPointerState.current.wasPto
+                                          : isPto;
+                                      ptoPointerState.current = null;
+                                      if (wasPto) setPtoPopupKey(key);
+                                      else {
+                                        setPtoPopupKey(null);
+                                        setReviewPto(key);
                                       }
                                     } else if (
                                       onCallMode &&
@@ -2301,6 +2286,37 @@ const GeneratorPage = () => {
                                           : '–'}
                                 </button>
                               </ScheduleCellTooltip>
+                              {ptoMode && isPtoPopupOpen && (
+                                <div
+                                  className='oncall-department-popup pto-status-popup'
+                                  role='dialog'
+                                  aria-label={`PTO status for ${person.firstName} ${person.lastName} on ${formatDate(date)}`}
+                                >
+                                  <div className='oncall-department-heading'>
+                                    <strong>
+                                      {person.firstName} {person.lastName}
+                                    </strong>
+                                    <span>{formatDate(date)}</span>
+                                  </div>
+                                  <div className='oncall-department-options'>
+                                    {(['work', 'off'] as const).map((status) => (
+                                      <button
+                                        type='button'
+                                        key={status}
+                                        aria-label={
+                                          status === 'work' ? 'Working' : 'Off'
+                                        }
+                                        className={`schedule-cell pto-status-option ${status === 'work' ? 'schedule-cell-work' : ''}`}
+                                        onClick={() =>
+                                          setReviewPtoStatus(key, status)
+                                        }
+                                      >
+                                        {status === 'work' ? 'W' : '–'}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
                               {onCallMode &&
                                 shouldShowDepartmentPopup &&
                                 onCallPopupKey === key && (
@@ -2537,7 +2553,7 @@ const GeneratorPage = () => {
                   W work · – off · P PTO · F FMLA · OC on-call. Counts exclude
                   orientation staff.{' '}
                   {ptoMode
-                    ? 'Click any non-FMLA day to add or clear PTO.'
+                    ? 'Select a day to mark PTO; select a PTO day to choose Working or Off.'
                     : 'Select a workday, then a highlighted off day to swap.'}
                 </p>
               </div>
@@ -2561,16 +2577,10 @@ const GeneratorPage = () => {
                 />
                 <IconButton
                   ariaLabel='Confirm'
-                  title={ptoMode ? 'Confirm PTO changes' : 'Confirm schedule'}
+                  title='Confirm schedule'
                   icon='bi-check-lg'
                   variant='filled'
-                  onClick={() => {
-                    if (ptoMode) {
-                      requestPtoRecalculation();
-                    } else {
-                      setShowConfirm(true);
-                    }
-                  }}
+                  onClick={() => setShowConfirm(true)}
                 />
               </div>
             </div>
@@ -2600,24 +2610,6 @@ const GeneratorPage = () => {
               put them on call?
             </p>
           ))}
-      </Dialog>
-
-      <Dialog
-        open={showPtoRecalculate}
-        title='Recalculate the schedule?'
-        onCancel={keepEditingPto}
-        onSecondary={discardPtoChanges}
-        onConfirm={recalculateAroundPto}
-        cancelLabel='Keep editing'
-        secondaryLabel='Discard changes'
-        confirmLabel='Recalculate'
-        confirmDisabled={isWorking}
-        secondaryDisabled={isWorking}
-      >
-        <p>
-          Colonder will rebalance daily counts around PTO changes. Working and
-          on-call days you set by hand may be lost.
-        </p>
       </Dialog>
 
       <Dialog

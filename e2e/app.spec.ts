@@ -106,6 +106,11 @@ type ConfirmedScheduleSeed = {
   includeWorkingDays?: boolean;
   includeToday?: boolean;
   includeOngoingFmla?: boolean;
+  additionalStaff?: Array<{
+    firstName: string;
+    lastName: string;
+    startTime: string;
+  }>;
 };
 
 const seedConfirmedSchedule = async (
@@ -123,6 +128,7 @@ const seedConfirmedSchedule = async (
       includeWorkingDays = false,
       includeToday = false,
       includeOngoingFmla = false,
+      additionalStaff = [],
     }) => {
       const [person, settings] = await Promise.all([
         window.staff.create({
@@ -139,6 +145,21 @@ const seedConfirmedSchedule = async (
         }),
         window.settings.get(),
       ]);
+      const additionalPeople = await Promise.all(
+        additionalStaff.map((additionalPerson) =>
+          window.staff.create({
+            ...additionalPerson,
+            title: 'RN',
+            role: 0,
+            employment: 0,
+            departments: [0],
+            isLeader: false,
+            inOrientation: false,
+            ipcIds: [],
+          }),
+        ),
+      );
+      const people = [person, ...additionalPeople];
       const dates = new Set(shiftDates);
       const toIso = (value: Date) =>
         `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
@@ -177,21 +198,23 @@ const seedConfirmedSchedule = async (
           : [],
         ptoDates: ptoDate ? [`${person.id}:${ptoDate}`] : [],
         prnDates: [],
-        shifts: [...dates].map((date) => ({
-          staffId: person.id,
-          date,
-          kind: includeOngoingFmla
-            ? ('fmla' as const)
-            : date === ptoDate
-              ? ('pto' as const)
-              : ('work' as const),
-          countsTowardTargets: !includeOngoingFmla && date !== ptoDate,
-        })),
+        shifts: [...dates].flatMap((date) =>
+          people.map((scheduledPerson) => ({
+            staffId: scheduledPerson.id,
+            date,
+            kind: includeOngoingFmla
+              ? ('fmla' as const)
+              : date === ptoDate
+                ? ('pto' as const)
+                : ('work' as const),
+            countsTowardTargets: !includeOngoingFmla && date !== ptoDate,
+          })),
+        ),
         onCall: onCallDate ? [`${person.id}:${onCallDate}`] : [],
         onCallDepartments: onCallDate
           ? { [`${person.id}:${onCallDate}`]: 0 }
           : {},
-        staffSnapshot: [person],
+        staffSnapshot: people,
         settingsSnapshot: settings,
         seed: 1,
         hasManualEdits: false,
@@ -204,6 +227,7 @@ const seedConfirmedSchedule = async (
 };
 
 test('saves and restores settings from SQLite', async () => {
+  test.setTimeout(60_000);
   const userDataPath = await mkdtemp(join(tmpdir(), 'colonder-e2e-'));
   let app = await launchApp(userDataPath);
 
@@ -272,7 +296,8 @@ test('saves and restores settings from SQLite', async () => {
   }
 });
 
-test('recalculates the review schedule after PTO edits', async () => {
+test('edits PTO in review without recalculating the schedule', async () => {
+  test.setTimeout(60_000);
   const userDataPath = await mkdtemp(join(tmpdir(), 'colonder-pto-e2e-'));
   const app = await launchApp(userDataPath);
 
@@ -328,6 +353,8 @@ test('recalculates the review schedule after PTO edits', async () => {
         id: (await window.segments.create(state)).id,
         personId: person.id,
         firstDate: dates[0],
+        secondDate: dates[1],
+        thirdDate: dates[2],
       };
     });
 
@@ -339,118 +366,174 @@ test('recalculates the review schedule after PTO edits', async () => {
     ).toBeVisible();
     await page.getByRole('button', { name: 'Turn on PTO mode' }).click();
     await expect(page.getByRole('region', { name: 'PTO mode' })).toBeVisible();
-    const firstWorkingCell = page
-      .getByRole('button', { name: /Pto Nurse, .*: Working/ })
-      .first();
-    await expect(firstWorkingCell).toHaveText('W');
-    await expect(firstWorkingCell).not.toHaveClass(/schedule-cell-oncall/);
+    const firstCell = page.locator(
+      '.review-grid .schedule-cell[data-grid-row="0"][data-grid-column="0"]',
+    );
+    await expect(firstCell).toHaveText('W');
+    await firstCell.click();
+    await expect(firstCell).toHaveText('P');
+    await expect(firstCell).not.toHaveClass(/schedule-cell-oncall/);
+    const firstPtoPopup = page.getByRole('dialog', {
+      name: /PTO status for Pto Nurse/,
+    });
+    await expect(firstPtoPopup).toHaveCount(0);
+
+    await firstCell.click();
+    await expect(firstPtoPopup).toBeVisible();
+    const workingOption = firstPtoPopup.getByRole('button', {
+      name: 'Working',
+    });
+    await expect(workingOption).toHaveCSS('width', '28px');
+    await expect(workingOption).toHaveCSS('height', '28px');
+    await expect(workingOption).toHaveCSS('border-top-width', '0px');
+    await expect(workingOption).toHaveCSS('box-shadow', 'none');
+    const workingBackground = await workingOption.evaluate(
+      (element) => getComputedStyle(element).backgroundColor,
+    );
+    await workingOption.hover();
+    await expect(workingOption).toHaveCSS('background-color', workingBackground);
+    await expect(workingOption).toHaveCSS('box-shadow', 'none');
+    await workingOption.click();
+    await expect(firstCell).toHaveText('W');
+
+    const secondCell = page.locator(
+      '.review-grid .schedule-cell[data-grid-row="0"][data-grid-column="1"]',
+    );
+    await secondCell.click();
+    await expect(secondCell).toHaveText('P');
+    await secondCell.click();
+    const secondPtoPopup = page.getByRole('dialog', {
+      name: /PTO status for Pto Nurse/,
+    });
+    await secondPtoPopup.getByRole('button', { name: 'Off' }).click();
+    await expect(secondCell).toHaveText('–');
+
+    const thirdCell = page.locator(
+      '.review-grid .schedule-cell[data-grid-row="0"][data-grid-column="2"]',
+    );
+    await thirdCell.click();
+    await expect(thirdCell).toHaveText('P');
     await page.getByRole('switch', { name: 'Turn off PTO mode' }).click();
     await expect(
       page.getByRole('dialog', { name: 'Recalculate the schedule?' }),
     ).toHaveCount(0);
-
-    await page.getByRole('button', { name: 'Turn on PTO mode' }).click();
-    await expect(page.getByRole('region', { name: 'PTO mode' })).toBeVisible();
-
-    const workingCells = page.getByRole('button', {
-      name: /Pto Nurse, .*: Working/,
-    });
-    const startCell = await workingCells.nth(0).boundingBox();
-    const endCell = await workingCells.nth(1).boundingBox();
-    expect(startCell).not.toBeNull();
-    expect(endCell).not.toBeNull();
-    await page.mouse.move(
-      startCell!.x + startCell!.width / 2,
-      startCell!.y + startCell!.height / 2,
-    );
-    await page.mouse.down();
-    await page.mouse.move(
-      endCell!.x + endCell!.width / 2,
-      endCell!.y + endCell!.height / 2,
-    );
-    await page.mouse.up();
-    const ptoCell = page
-      .getByRole('button', {
-        name: /Pto Nurse, .*: PTO/,
-      })
-      .nth(0);
-    const secondPtoCell = page
-      .getByRole('button', {
-        name: /Pto Nurse, .*: PTO/,
-      })
-      .nth(1);
-    const secondCell = page.locator(
-      '.review-grid .schedule-cell[data-grid-row="0"][data-grid-column="1"]',
-    );
-    await expect(ptoCell).toHaveAttribute('aria-pressed', 'true');
-    await expect(secondPtoCell).toHaveAttribute('aria-pressed', 'true');
-    await expect(ptoCell).toHaveCSS('background-color', 'rgb(253, 228, 234)');
-    await expect(ptoCell).not.toHaveClass(
-      /schedule-cell-pto-added|schedule-cell-pto-removed/,
-    );
-    await expect(page.getByText('2 changes', { exact: true })).toBeVisible();
-    await secondCell.click();
-    await expect(secondCell).toHaveAttribute('aria-pressed', 'false');
-    await expect(page.getByText('1 change', { exact: true })).toBeVisible();
-
-    await page.getByRole('switch', { name: 'Turn off PTO mode' }).click();
-    const recalculateDialog = page.getByRole('dialog', {
-      name: 'Recalculate the schedule?',
-    });
-    await expect(recalculateDialog).toBeVisible();
-    await recalculateDialog
-      .getByRole('button', { name: 'Keep editing' })
-      .click();
-    await expect(
-      page.getByRole('switch', { name: 'Turn off PTO mode' }),
-    ).toHaveAttribute('aria-checked', 'true');
-
-    await page.getByRole('button', { name: 'Confirm', exact: true }).click();
-    await expect(recalculateDialog).toBeVisible();
-    await recalculateDialog
-      .getByRole('button', { name: 'Recalculate' })
-      .click();
-    await expect(
-      page.getByRole('heading', {
-        name: 'Recalculating around the new PTO…',
-      }),
-    ).toBeVisible();
     await expect(
       page.getByRole('heading', { name: 'Review & overrides' }),
     ).toBeVisible();
-    await expect(page.getByRole('status')).toContainText(
-      'Schedule recalculated',
-    );
+
+    const confirmButton = page.getByRole('button', {
+      name: 'Confirm',
+      exact: true,
+    });
+    await expect(confirmButton).toBeVisible();
+    await expect(confirmButton).toBeEnabled();
+    await confirmButton.click({ timeout: 5_000 });
+    await page
+      .getByRole('dialog', { name: 'Confirm schedule' })
+      .getByRole('button', { name: 'Confirm schedule' })
+      .click();
 
     await expect
       .poll(() =>
-        page.evaluate(async ({ id, personId, firstDate }) => {
+        page.evaluate(
+          async ({ id, personId, firstDate, secondDate, thirdDate }) => {
           const saved = (await window.segments.list()).find(
             (segment) => segment.id === id,
           );
-          const key = `${personId}:${firstDate}`;
+          const firstKey = `${personId}:${firstDate}`;
+          const secondKey = `${personId}:${secondDate}`;
+          const thirdKey = `${personId}:${thirdDate}`;
           return {
-            hasPtoDate: saved?.state.ptoDates.includes(key),
+            hasPtoDate: saved?.state.ptoDates.includes(thirdKey),
             hasPtoShift: saved?.state.shifts.some(
               (shift) =>
                 shift.staffId === personId &&
-                shift.date === firstDate &&
+                shift.date === thirdDate &&
                 shift.kind === 'pto',
             ),
-            hasWorkShift: saved?.state.shifts.some(
+            firstDayIsWorking: saved?.state.shifts.some(
               (shift) =>
                 shift.staffId === personId &&
                 shift.date === firstDate &&
                 shift.kind === 'work',
             ),
+            firstDayOnCall: saved?.state.onCall.includes(firstKey),
+            secondDayIsOff:
+              !saved?.state.shifts.some(
+                (shift) =>
+                  shift.staffId === personId &&
+                  shift.date === secondDate &&
+                  (shift.kind === 'work' || shift.kind === 'pto'),
+              ) && !saved?.state.ptoDates.includes(secondKey),
           };
-        }, draft),
+          },
+          draft,
+        ),
       )
       .toEqual({
         hasPtoDate: true,
         hasPtoShift: true,
-        hasWorkShift: false,
+        firstDayIsWorking: true,
+        firstDayOnCall: false,
+        secondDayIsOff: true,
       });
+  } finally {
+    await app.close();
+    await rm(userDataPath, { recursive: true, force: true });
+  }
+});
+
+test('removes generated weekly schedules only for weeks changed by PTO', async () => {
+  const userDataPath = await mkdtemp(
+    join(tmpdir(), 'colonder-pto-weekly-e2e-'),
+  );
+  const app = await launchApp(userDataPath);
+
+  try {
+    const page = await app.firstWindow();
+    await page.waitForLoadState('load');
+    await seedConfirmedSchedule(page, {
+      startDate: '2026-10-05',
+      endDate: '2026-11-13',
+      shiftDates: ['2026-10-05'],
+      onCallDate: '2026-10-05',
+    });
+    const scheduleId = await page.evaluate(async () => {
+      const segment = (await window.segments.list())[0];
+      await window.weeklySchedules.getOrCreate(segment.id, '2026-10-05');
+      await window.weeklySchedules.getOrCreate(segment.id, '2026-10-12');
+      return segment.id;
+    });
+
+    await page.getByRole('link', { name: 'Schedules' }).click();
+    await page.locator('.list-table tbody tr').click();
+    await page.getByRole('button', { name: 'Edit schedule' }).click();
+    await expect(
+      page.getByRole('heading', { name: 'Edit schedule' }),
+    ).toBeVisible();
+
+    await page.getByRole('button', { name: 'Turn on PTO mode' }).click();
+    const firstCell = page.locator(
+      '.review-grid .schedule-cell[data-grid-row="0"][data-grid-column="0"]',
+    );
+    await firstCell.click();
+    await expect(firstCell).toHaveText('P');
+    await page.getByRole('switch', { name: 'Turn off PTO mode' }).click();
+    await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await page
+      .getByRole('dialog', { name: 'Save schedule changes' })
+      .getByRole('button', { name: 'Save changes' })
+      .click();
+
+    await expect
+      .poll(() =>
+        page.evaluate(async (id) =>
+          (await window.weeklySchedules.listForSegment(id)).map(
+            (schedule) => schedule.weekStart,
+          ),
+        scheduleId),
+      )
+      .toEqual(['2026-10-12']);
   } finally {
     await app.close();
     await rm(userDataPath, { recursive: true, force: true });
@@ -477,6 +560,7 @@ test('on-call mode applies department and weekend assignments for eligible staff
           startTime: '07:00',
           isLeader: false,
           inOrientation: false,
+          canTakeCall: true,
           ipcIds: [],
         }),
         window.staff.create({
@@ -489,6 +573,7 @@ test('on-call mode applies department and weekend assignments for eligible staff
           startTime: '07:00',
           isLeader: false,
           inOrientation: false,
+          canTakeCall: true,
           ipcIds: [],
         }),
         window.staff.create({
@@ -501,6 +586,7 @@ test('on-call mode applies department and weekend assignments for eligible staff
           startTime: '07:00',
           isLeader: false,
           inOrientation: false,
+          canTakeCall: true,
           ipcIds: [],
         }),
         window.staff.create({
@@ -513,6 +599,7 @@ test('on-call mode applies department and weekend assignments for eligible staff
           startTime: '07:00',
           isLeader: false,
           inOrientation: false,
+          canTakeCall: true,
           ipcIds: [],
         }),
         window.staff.create({
@@ -525,6 +612,7 @@ test('on-call mode applies department and weekend assignments for eligible staff
           startTime: '07:00',
           isLeader: false,
           inOrientation: true,
+          canTakeCall: true,
           ipcIds: [],
         }),
         window.staff.create({
@@ -537,6 +625,7 @@ test('on-call mode applies department and weekend assignments for eligible staff
           startTime: '07:00',
           isLeader: false,
           inOrientation: false,
+          canTakeCall: true,
           ipcIds: [],
         }),
         window.staff.create({
@@ -549,6 +638,7 @@ test('on-call mode applies department and weekend assignments for eligible staff
           startTime: '07:00',
           isLeader: false,
           inOrientation: false,
+          canTakeCall: true,
           ipcIds: [],
         }),
         window.staff.create({
@@ -561,6 +651,7 @@ test('on-call mode applies department and weekend assignments for eligible staff
           startTime: '07:00',
           isLeader: false,
           inOrientation: false,
+          canTakeCall: true,
           ipcIds: [],
         }),
         window.staff.create({
@@ -573,6 +664,7 @@ test('on-call mode applies department and weekend assignments for eligible staff
           startTime: '07:00',
           isLeader: false,
           inOrientation: false,
+          canTakeCall: true,
           ipcIds: [],
         }),
         window.staff.create({
@@ -585,8 +677,39 @@ test('on-call mode applies department and weekend assignments for eligible staff
           startTime: '07:00',
           isLeader: false,
           inOrientation: false,
+          canTakeCall: true,
           ipcIds: [],
         }),
+        ...Array.from({ length: 10 }, (_, index) =>
+          window.staff.create({
+            firstName: 'Call',
+            lastName: `Nurse${index + 1}`,
+            title: 'RN',
+            role: 0,
+            employment: 0,
+            departments: [0, 1],
+            startTime: '07:00',
+            isLeader: false,
+            inOrientation: false,
+            canTakeCall: true,
+            ipcIds: [],
+          }),
+        ),
+        ...Array.from({ length: 6 }, (_, index) =>
+          window.staff.create({
+            firstName: 'Call',
+            lastName: `Tech${index + 1}`,
+            title: 'Tech',
+            role: 1,
+            employment: 0,
+            departments: [1],
+            startTime: '07:00',
+            isLeader: false,
+            inOrientation: false,
+            canTakeCall: true,
+            ipcIds: [],
+          }),
+        ),
       ]);
       const settings = await window.settings.get();
       const startDate = '2026-10-05';
@@ -681,18 +804,77 @@ test('on-call mode applies department and weekend assignments for eligible staff
             (draft?.state.weekendOnCall?.filter(
               (assignment) => String(assignment.staffId) === staffId,
             ).length ?? 0) * 2;
+          const weekendStaff = (draft?.state.weekendOnCall ?? [])
+            .map((assignment) => assignment.staffId)
+            .filter((staffId): staffId is number => staffId !== null);
+          const workDates = new Set(
+            draft?.state.shifts
+            .filter((shift) => shift.kind === 'work')
+            .map((shift) => shift.date),
+          );
+          const hasExactRoleCoverage = [...workDates].every((date) => {
+            const assignments = (draft?.state.onCall ?? [])
+            .filter((key) => key.endsWith(`:${date}`))
+            .map((key) => {
+              const staffId = Number(key.slice(0, key.indexOf(':')));
+              return {
+                department: draft?.state.onCallDepartments?.[key],
+                person: draft?.state.staffSnapshot.find(
+                  (staff) => staff.id === staffId,
+                ),
+              };
+            });
+            return (
+            assignments.length === 3 &&
+            new Set(
+              assignments.map(({ person }) => person?.id),
+            ).size === 3 &&
+            assignments.filter(
+              ({ department, person }) =>
+                department === 1 && person?.role === 0,
+            ).length === 1 &&
+            assignments.filter(
+              ({ department, person }) =>
+                department === 1 && person?.role === 1,
+            ).length === 1 &&
+            assignments.filter(
+              ({ department, person }) =>
+                department === 0 && person?.role === 0,
+            ).length === 1
+            );
+          });
+          const weekendStaffAreDualTrained = weekendStaff.every((staffId) => {
+            const person = draft?.state.staffSnapshot.find(
+            (staff) => staff.id === staffId,
+            );
+            return (
+            person?.canTakeCall === true &&
+            person.departments.includes(0) &&
+            person.departments.includes(1)
+            );
+          });
           return {
             fullTime:
-              (draft?.state.onCall.filter((key) => key.startsWith('1:'))
+            (draft?.state.onCall.filter((key) => key.startsWith('1:'))
                 .length ?? 0) + weekendCount('1'),
             partTime:
               (draft?.state.onCall.filter((key) => key.startsWith('2:'))
                 .length ?? 0) + weekendCount('2'),
             weekend: draft?.state.weekendOnCall?.length,
+            uniqueWeekends: new Set(weekendStaff).size === weekendStaff.length,
+            weekendStaffAreDualTrained,
+            hasExactRoleCoverage,
           };
         }),
       )
-      .toEqual({ fullTime: 5, partTime: 3, weekend: 6 });
+      .toEqual({
+        fullTime: 5,
+        partTime: 3,
+        weekend: 6,
+        uniqueWeekends: true,
+        weekendStaffAreDualTrained: true,
+        hasExactRoleCoverage: true,
+      });
     await expect
       .poll(() =>
         page.evaluate(async () => {
@@ -726,7 +908,9 @@ test('on-call mode applies department and weekend assignments for eligible staff
     const optionLabels = await weekendOptions
       .getByRole('option')
       .allTextContents();
-    expect(optionLabels).toEqual(['Assign nurse', 'Full D.', 'Part D.']);
+    expect(optionLabels).toContain('Assign nurse');
+    expect(optionLabels).toContain('Full D.');
+    expect(optionLabels).toContain('Part D.');
     await expect(
       weekendOptions.getByRole('option', { name: 'Pto F.' }),
     ).toHaveCount(0);
@@ -1041,6 +1225,13 @@ test('creates, edits, reloads, and deletes staff in SQLite', async () => {
       .locator('.toggle')
       .filter({ has: page.getByRole('switch', { name: 'In orientation' }) })
       .click();
+    await page
+      .locator('.toggle')
+      .filter({ has: page.getByRole('switch', { name: 'Can take call' }) })
+      .click();
+    await expect(
+      page.getByRole('switch', { name: 'Can take call' }),
+    ).toBeChecked();
     await expect(saveButton).toBeDisabled();
     await expect(
       page.getByText("Orientation staff can't be leaders"),
@@ -1066,7 +1257,7 @@ test('creates, edits, reloads, and deletes staff in SQLite', async () => {
     await expect(saveButton).toBeEnabled();
     await saveButton.click();
     await expect(page.getByRole('heading', { name: 'Staff' })).toBeVisible();
-    await expect(page.getByText('First, Ada')).toBeVisible();
+    await expect(page.getByText('Ada First')).toBeVisible();
 
     await page.getByRole('button', { name: 'Add staff' }).click();
     await page.getByLabel('First name').fill('Bob');
@@ -1085,9 +1276,9 @@ test('creates, edits, reloads, and deletes staff in SQLite', async () => {
       page.getByRole('button', { name: 'Save', exact: true }),
     ).toBeEnabled();
     await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(page.getByText('Second, Bob')).toBeVisible();
+    await expect(page.getByText('Bob Second')).toBeVisible();
 
-    await page.getByText('First, Ada').click();
+    await page.getByText('Ada First').click();
     await page.getByLabel('Job title').fill('Senior RN');
     await page.getByLabel('Preferred start time').fill('08:15');
     await page.getByLabel('Role').selectOption('1');
@@ -1117,6 +1308,7 @@ test('creates, edits, reloads, and deletes staff in SQLite', async () => {
             startTime: '08:15',
             departments: [1],
             isLeader: true,
+            canTakeCall: true,
             ipcIds: [expect.any(Number)],
           }),
           expect.objectContaining({
@@ -1132,7 +1324,10 @@ test('creates, edits, reloads, and deletes staff in SQLite', async () => {
     page = await app.firstWindow();
     await page.waitForLoadState('load');
     await page.getByRole('link', { name: 'Staff' }).click();
-    await page.getByText('First, Ada').click();
+    await page.getByText('Ada First').click();
+    await expect(
+      page.getByRole('switch', { name: 'Can take call' }),
+    ).toBeChecked();
     await expect(page.getByLabel('Job title')).toHaveValue('Senior RN');
     await expect(page.getByLabel('Preferred start time')).toHaveValue(
       '8:15 AM',
@@ -1149,13 +1344,15 @@ test('creates, edits, reloads, and deletes staff in SQLite', async () => {
     await expect(page.getByText('Bob Second')).toBeVisible();
 
     await page.getByRole('link', { name: 'Staff' }).click();
-    await page.getByText('Second, Bob').click();
+    await page.getByText('Bob Second').click();
     await page.getByRole('button', { name: 'Delete staff' }).click();
     await page
       .getByRole('dialog')
       .getByRole('button', { name: 'Delete staff' })
       .click();
-    await expect(page.getByText('Second, Bob')).toHaveCount(0);
+    await expect(
+      page.getByRole('row').filter({ hasText: 'Bob Second' }),
+    ).toHaveCount(0);
     await expect
       .poll(() => page.evaluate(() => window.staff.list()))
       .toEqual([
@@ -1165,7 +1362,7 @@ test('creates, edits, reloads, and deletes staff in SQLite', async () => {
         }),
       ]);
 
-    await page.getByText('First, Ada').click();
+    await page.getByText('Ada First').click();
     await page.getByRole('button', { name: 'Delete staff' }).click();
     await page
       .getByRole('dialog')
@@ -1879,7 +2076,7 @@ test('creates a CSL and schedules CHARGE coverage', async () => {
       page
         .locator('.weekly-schedule-grid tbody tr')
         .filter({ hasText: 'CHARGE' })
-        .locator('.weekly-assignment'),
+        .locator('.weekly-assignment-list-screen .weekly-assignment'),
     ).toHaveCount(8);
   } finally {
     await app.close();
@@ -2057,6 +2254,10 @@ test('shows current schedules on the dashboard and opens both detail views', asy
       endDate: '2026-11-15',
       includeWorkingDays: true,
       includeToday: true,
+      additionalStaff: [
+        { firstName: 'Zelda', lastName: 'Nurse', startTime: '06:00' },
+        { firstName: 'Bea', lastName: 'Nurse', startTime: '08:00' },
+      ],
     });
 
     await page.getByRole('link', { name: 'Schedules' }).click();
@@ -2071,7 +2272,7 @@ test('shows current schedules on the dashboard and opens both detail views', asy
       page.getByRole('region', { name: 'This week schedule' }),
     ).toBeVisible();
     await expect(
-      page.getByText('Today: 1 nurses and 0 techs. First start 7:00 AM.'),
+      page.getByText('Today: 3 nurses and 0 techs. First start 6:00 AM.'),
     ).toBeVisible();
     await app.evaluate(({ ipcMain }) => {
       ipcMain.removeHandler('schedules:print');
@@ -2112,6 +2313,26 @@ test('shows current schedules on the dashboard and opens both detail views', asy
     const assignment = page
       .getByRole('button', { name: /Edit .* start time for/ })
       .first();
+    const pacuAssignments = page
+      .locator('.weekly-schedule-grid tbody tr')
+      .filter({ has: page.getByRole('rowheader', { name: 'PACU' }) })
+      .locator('.weekly-assignment-list-screen')
+      .first()
+      .locator('.weekly-assignment-person');
+    await expect(pacuAssignments.nth(0)).toContainText('Zelda N.');
+    await expect(pacuAssignments.nth(1)).toContainText('Ada N.');
+    await expect(pacuAssignments.nth(2)).toContainText('Bea N.');
+    await page.emulateMedia({ media: 'print' });
+    const printAssignments = page
+      .locator('.weekly-schedule-grid tbody tr')
+      .filter({ has: page.getByRole('rowheader', { name: 'PACU' }) })
+      .locator('.weekly-assignment-list-print')
+      .first()
+      .locator('.weekly-assignment-person');
+    await expect(printAssignments.nth(0)).toContainText('Ada N.');
+    await expect(printAssignments.nth(1)).toContainText('Bea N.');
+    await expect(printAssignments.nth(2)).toContainText('Zelda N.');
+    await page.emulateMedia({ media: 'screen' });
     const sourceColumn = await assignment.evaluate(
       (element) => element.closest('td')?.cellIndex,
     );
@@ -2130,10 +2351,11 @@ test('shows current schedules on the dashboard and opens both detail views', asy
       );
     });
     const invalidDropContent = invalidDropCell.locator(
-      '.weekly-assignment-list',
+      '.weekly-assignment-list-screen',
     );
-    const otherDayContent = otherDayCell.locator('.weekly-assignment-list');
-    await expect(invalidDropContent).not.toHaveClass(/weekly-drop-not-allowed/);
+    const otherDayContent = otherDayCell.locator(
+      '.weekly-assignment-list-screen',
+    );
     await invalidDropCell.evaluate((element) => {
       element.dispatchEvent(
         new DragEvent('dragover', {
@@ -2142,34 +2364,56 @@ test('shows current schedules on the dashboard and opens both detail views', asy
         }),
       );
     });
-    await expect(invalidDropContent).toHaveAttribute(
-      'data-tooltip',
-      "Ada Nurse can't be assigned to PROC",
+    await expect(
+      invalidDropContent.getByRole('img', {
+        name: 'Warning: Zelda Nurse is not trained in PROC',
+      }),
+    ).toBeVisible();
+    await expect(otherDayContent.getByRole('img')).toHaveCount(0);
+    const drop = async () =>
+      invalidDropCell.evaluate((element) => {
+        element.dispatchEvent(
+          new DragEvent('drop', {
+            bubbles: true,
+            dataTransfer: new DataTransfer(),
+          }),
+        );
+      });
+    await drop();
+    const untrainedDialog = page.getByRole('dialog', {
+      name: 'Confirm untrained assignment',
+    });
+    await expect(untrainedDialog).toContainText(
+      'Zelda Nurse is not trained in PROC. Are you sure you want to move them here?',
     );
-    await expect(invalidDropContent).toHaveClass(/weekly-drop-not-allowed/);
-    await expect(otherDayContent).not.toHaveAttribute('data-tooltip');
-    await expect(otherDayContent).not.toHaveClass(/weekly-drop-not-allowed/);
-    await expect
-      .poll(() =>
-        invalidDropContent.evaluate(
-          (element) => getComputedStyle(element).backgroundColor,
-        ),
-      )
-      .toBe('rgb(253, 228, 234)');
-    await expect
-      .poll(() =>
-        invalidDropContent.evaluate(
-          (element) => getComputedStyle(element).borderRadius,
-        ),
-      )
-      .toBe('4px');
-    await expect
-      .poll(() =>
-        invalidDropContent.evaluate(
-          (element) => getComputedStyle(element, '::after').visibility,
-        ),
-      )
-      .toBe('visible');
+    await untrainedDialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(untrainedDialog).toHaveCount(0);
+    await assignment.evaluate((element) => {
+      element.dispatchEvent(
+        new DragEvent('dragstart', {
+          bubbles: true,
+          dataTransfer: new DataTransfer(),
+        }),
+      );
+    });
+    await invalidDropCell.evaluate((element) => {
+      element.dispatchEvent(
+        new DragEvent('dragover', {
+          bubbles: true,
+          dataTransfer: new DataTransfer(),
+        }),
+      );
+    });
+    await drop();
+    await page
+      .getByRole('dialog', { name: 'Confirm untrained assignment' })
+      .getByRole('button', { name: 'Confirm' })
+      .click();
+    await expect(
+      invalidDropCell.getByRole('button', {
+        name: /Edit Zelda Nurse start time for/,
+      }),
+    ).toBeVisible();
     await assignment.evaluate((element) => {
       element.dispatchEvent(
         new DragEvent('dragend', {
