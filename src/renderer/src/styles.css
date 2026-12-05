@@ -427,6 +427,29 @@
     display: none !important;
   }
 
+  body:has(.weekly-schedule-grid) .weekly-assignment-oncall-pacu {
+    background: var(--color-oncall-pacu) !important;
+    color: var(--color-white) !important;
+    border-radius: 0 !important;
+    print-color-adjust: exact;
+  }
+
+  body:has(.weekly-schedule-grid) .weekly-assignment-oncall-proc {
+    background: var(--color-oncall-proc) !important;
+    color: var(--color-grey-900) !important;
+    border-radius: 0 !important;
+    print-color-adjust: exact;
+  }
+
+  body:has(.weekly-schedule-grid) .weekly-assignment-oncall-print {
+    display: inline !important;
+    color: var(--color-white) !important;
+  }
+
+  body:has(.weekly-schedule-grid) .weekly-assignment-oncall-pacu .weekly-assignment-time {
+    color: var(--color-white) !important;
+  }
+
   .schedule-pdf-pages .history-week-hover,
   .schedule-pdf-pages .history-week-hover .schedule-cell,
   .schedule-pdf-pages .history-week-hover .schedule-total {
@@ -2358,6 +2381,29 @@
     background: var(--color-orange);
   }
 
+  .weekly-marker-oncall {
+    width: auto;
+    height: auto;
+    border-radius: 0.2rem;
+    padding: 0.05rem 0.2rem;
+    font-size: 0.6rem;
+    font-weight: 800;
+  }
+
+  .weekly-marker-oncall-pacu {
+    background: var(--color-oncall-pacu);
+    color: var(--color-white);
+  }
+
+  .weekly-marker-oncall-proc {
+    background: var(--color-oncall-proc);
+    color: var(--color-grey-900);
+  }
+
+  .weekly-assignment-oncall-print {
+    display: none;
+  }
+
   .schedule-staff-label {
     display: inline-block;
     min-width: 0;
@@ -2662,6 +2708,20 @@
     background: var(--color-white);
     padding: 0.2rem;
     box-shadow: 0 0.5rem 1rem rgb(31 41 55 / 18%);
+  }
+
+  .schedule-weekend-options .fmla-search {
+    width: 100%;
+    min-height: 2rem;
+    flex-shrink: 0;
+  }
+
+  .schedule-weekend-options [role='listbox'] {
+    display: flex;
+    min-height: 0;
+    flex-direction: column;
+    gap: 1px;
+    overflow-y: auto;
   }
 
   .schedule-weekend-options button {

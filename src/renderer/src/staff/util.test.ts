@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { Emp, Role } from '../../../types';
-import { staffFormSchema, type StaffFormData } from './util';
+import {
+  getPreferredWorkingDaysWarning,
+  staffFormSchema,
+  type StaffFormData,
+} from './util';
 
 const validStaffForm: StaffFormData = {
   firstName: 'Ada',
@@ -66,7 +70,7 @@ describe('staffFormSchema', () => {
     ).resolves.toMatchObject({ canTakeCall: true });
   });
 
-  it('requires four full-time or three part-time preferred days when set', async () => {
+  it('allows preferred-day counts that differ from typical employment patterns', async () => {
     const fourDays = [false, true, true, true, true, false, false];
     const threeDays = [false, true, true, true, false, false, false];
 
@@ -88,9 +92,34 @@ describe('staffFormSchema', () => {
         ...validStaffForm,
         preferredWorkingDays: threeDays,
       }),
-    ).rejects.toMatchObject({
-      path: 'preferredWorkingDays',
-    });
+    ).resolves.toMatchObject({ preferredWorkingDays: threeDays });
+    expect(
+      getPreferredWorkingDaysWarning(Emp.FullTime, [
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+      ]),
+    ).toBe(
+      'Full time employees typically work four days, but you have five. Double-check that this is correct.',
+    );
+    expect(getPreferredWorkingDaysWarning(Emp.PartTime, threeDays)).toBeNull();
+    expect(
+      getPreferredWorkingDaysWarning(Emp.PartTime, [
+        false,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+      ]),
+    ).toBe(
+      'Part time employees typically work three days, but you have two. Double-check that this is correct.',
+    );
   });
 
   it('accepts charge nurses without departments', async () => {

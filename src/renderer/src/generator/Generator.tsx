@@ -48,11 +48,9 @@ import {
   weekIndex,
 } from './engine';
 import {
-  getWeekendOnCallEligibleStaff,
   getAutoOnCallSchedule,
   hasWeekendBoundaryLeave,
   isOnCallEligible,
-  isWeekendOnCallEligible,
   onCallTarget,
 } from './onCall';
 
@@ -428,6 +426,7 @@ const GeneratorPage = () => {
   >('');
   const previousView = useRef<View | null>(null);
   const [fmlaSearch, setFmlaSearch] = useState('');
+  const [weekendOnCallSearch, setWeekendOnCallSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [savingError, setSavingError] = useState<string | null>(null);
@@ -677,10 +676,6 @@ const GeneratorPage = () => {
     () => people.filter((person) => person.employment === Emp.PRN),
     [people],
   );
-  const weekendOnCallStaff = useMemo(
-    () => people.filter(isWeekendOnCallEligible),
-    [people],
-  );
   const reviewCounts = state
     ? dates.map((date) => dailyCounts(date, state.staffSnapshot, state.shifts))
     : [];
@@ -713,6 +708,14 @@ const GeneratorPage = () => {
         .includes(search),
     );
   }, [fmlaSearch, people]);
+  const visibleWeekendOnCallStaff = useMemo(() => {
+    const search = weekendOnCallSearch.trim().toLocaleLowerCase();
+    return people.filter((person) =>
+      `${person.firstName} ${person.lastName}`
+        .toLocaleLowerCase()
+        .includes(search),
+    );
+  }, [people, weekendOnCallSearch]);
   const fmlaCount =
     state?.fmlaEntries.filter((entry) => entry.onFmla).length ?? 0;
   const rolledOverCount =
@@ -1119,13 +1122,6 @@ const GeneratorPage = () => {
         .map((entry) => entry.staffId),
       ...fmlaShiftDates.map((shift) => shift.staffId),
     ]);
-    const assignedFmlaStaffIds = assignments.weekendOnCall
-      .filter(
-        (assignment) =>
-          assignment.staffId !== null && fmlaStaffIds.has(assignment.staffId),
-      )
-      .map((assignment) => assignment.staffId);
-
     console.info('[on-call] Auto-apply generation', {
       startDate: state.startDate,
       endDate: state.endDate,
@@ -1142,20 +1138,12 @@ const GeneratorPage = () => {
           ),
         })),
       generatedWeekdayOnCall: assignments.onCall,
-      generatedWeekendOnCall: assignments.weekendOnCall,
-      generatedWeekendAssignmentsToFmlaStaff: assignedFmlaStaffIds,
     });
-    if (assignedFmlaStaffIds.length > 0) {
-      console.warn(
-        '[on-call] Auto-apply assigned weekend OC to active FMLA staff.',
-        assignedFmlaStaffIds,
-      );
-    }
 
     updateOnCall(
       assignments.onCall,
       assignments.onCallDepartments,
-      assignments.weekendOnCall,
+      state.weekendOnCall ?? [],
       false,
       true,
     );
@@ -2448,18 +2436,10 @@ const GeneratorPage = () => {
                         </th>
                         {weekGroups(dates, state.startDate).map(
                           (group, index) => {
-                            const eligibleWeekendStaff =
-                              getWeekendOnCallEligibleStaff(
-                                weekendOnCallStaff,
-                                group.dates[0],
-                                state.shifts,
-                                state.ptoDates,
-                                state.fmlaEntries,
-                              );
                             const assignment = (state.weekendOnCall ?? []).find(
                               (entry) => entry.weekStart === group.dates[0],
                             );
-                            const assignedStaff = eligibleWeekendStaff.find(
+                            const assignedStaff = people.find(
                               (person) => person.id === assignment?.staffId,
                             );
                             return (
@@ -2474,16 +2454,16 @@ const GeneratorPage = () => {
                                     aria-haspopup='listbox'
                                     className='schedule-weekend-select'
                                     disabled={
-                                      !onCallMode ||
-                                      eligibleWeekendStaff.length === 0
+                                      !onCallMode || people.length === 0
                                     }
-                                    onClick={() =>
+                                    onClick={() => {
+                                      setWeekendOnCallSearch('');
                                       setWeekendPopupWeek((current) =>
                                         current === group.dates[0]
                                           ? null
                                           : group.dates[0],
-                                      )
-                                    }
+                                      );
+                                    }}
                                   >
                                     {assignedStaff
                                       ? `${assignedStaff.firstName} ${assignedStaff.lastName.slice(0, 1)}.`
@@ -2496,45 +2476,62 @@ const GeneratorPage = () => {
                                   {weekendPopupWeek === group.dates[0] && (
                                     <div
                                       className='schedule-weekend-options'
-                                      role='listbox'
-                                      aria-label={`Eligible staff for Weekend OC Week ${group.week + 1}`}
                                     >
-                                      <button
-                                        type='button'
-                                        role='option'
-                                        aria-selected={
-                                          assignment?.staffId === null
+                                      <input
+                                        type='search'
+                                        aria-label={`Search staff for Weekend OC Week ${group.week + 1}`}
+                                        placeholder='Search staff'
+                                        value={weekendOnCallSearch}
+                                        onChange={(event) =>
+                                          setWeekendOnCallSearch(
+                                            event.currentTarget.value,
+                                          )
                                         }
-                                        onClick={() => {
-                                          updateWeekendOnCall(
-                                            group.dates[0],
-                                            '',
-                                          );
-                                          setWeekendPopupWeek(null);
-                                        }}
+                                        className='fmla-search'
+                                      />
+                                      <div
+                                        role='listbox'
+                                        aria-label={`Staff for Weekend OC Week ${group.week + 1}`}
                                       >
-                                        Assign nurse
-                                      </button>
-                                      {eligibleWeekendStaff.map((person) => (
                                         <button
                                           type='button'
                                           role='option'
                                           aria-selected={
-                                            assignment?.staffId === person.id
+                                            assignment?.staffId === null
                                           }
-                                          key={person.id}
                                           onClick={() => {
                                             updateWeekendOnCall(
                                               group.dates[0],
-                                              String(person.id),
+                                              '',
                                             );
                                             setWeekendPopupWeek(null);
+                                            setWeekendOnCallSearch('');
                                           }}
                                         >
-                                          {person.firstName}{' '}
-                                          {person.lastName.slice(0, 1)}.
+                                          Assign nurse
                                         </button>
-                                      ))}
+                                        {visibleWeekendOnCallStaff.map((person) => (
+                                          <button
+                                            type='button'
+                                            role='option'
+                                            aria-selected={
+                                              assignment?.staffId === person.id
+                                            }
+                                            key={person.id}
+                                            onClick={() => {
+                                              updateWeekendOnCall(
+                                                group.dates[0],
+                                                String(person.id),
+                                              );
+                                              setWeekendPopupWeek(null);
+                                              setWeekendOnCallSearch('');
+                                            }}
+                                          >
+                                            {person.firstName}{' '}
+                                            {person.lastName}
+                                          </button>
+                                        ))}
+                                      </div>
                                     </div>
                                   )}
                                 </div>

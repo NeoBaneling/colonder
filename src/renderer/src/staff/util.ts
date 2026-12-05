@@ -12,6 +12,38 @@ export type StaffFormData = Omit<Staff, 'id' | 'departments'> & {
 const preferredDayCount = (employment: Emp): number | undefined =>
   employment === Emp.FullTime ? 4 : employment === Emp.PartTime ? 3 : undefined;
 
+const dayCountWords = [
+  'zero',
+  'one',
+  'two',
+  'three',
+  'four',
+  'five',
+  'six',
+  'seven',
+];
+
+export const getPreferredWorkingDaysWarning = (
+  employment: Emp,
+  days: boolean[],
+): string | null => {
+  const expectedDays = preferredDayCount(employment);
+  const selectedDays = days.filter(Boolean).length;
+  if (
+    selectedDays === 0 ||
+    expectedDays === undefined ||
+    selectedDays === expectedDays
+  ) {
+    return null;
+  }
+
+  const employmentLabel =
+    employment === Emp.FullTime ? 'Full time' : 'Part time';
+  const expectedDayWord = dayCountWords[expectedDays];
+  const selectedDayWord = dayCountWords[selectedDays];
+  return `${employmentLabel} employees typically work ${expectedDayWord} days, but you have ${selectedDayWord}. Double-check that this is correct.`;
+};
+
 export const staffFormSchema = yup
   .object({
     id: yup.number().integer().positive().optional(),
@@ -40,20 +72,7 @@ export const staffFormSchema = yup
       .array()
       .of(yup.boolean().required())
       .length(7)
-      .required()
-      .test(
-        'preferred-working-day-count',
-        'Select four days for full time or three days for part time, or leave none selected',
-        function (days) {
-          const selectedDays = days?.filter(Boolean).length ?? 0;
-          const requiredDays = preferredDayCount(this.parent.employment);
-          return (
-            selectedDays === 0 ||
-            requiredDays === undefined ||
-            selectedDays === requiredDays
-          );
-        },
-      ),
+      .required(),
     isLeader: yup.boolean().required(),
     inOrientation: yup.boolean().required(),
     canTakeCall: yup.boolean().required(),

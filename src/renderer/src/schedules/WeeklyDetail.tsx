@@ -206,6 +206,14 @@ export const WeeklyDetailPage = () => {
       ),
     [segment],
   );
+  const onCallDepartmentFor = (staffId: number, date: string) => {
+    const key = `${staffId}:${date}`;
+    const department = segment?.state.onCallDepartments?.[key];
+    if (department === Dept.PACU || department === Dept.PROC) return department;
+    return staffById.get(staffId)?.departments.includes(Dept.PACU)
+      ? Dept.PACU
+      : Dept.PROC;
+  };
   const draggedAssignment = assignments.find(
     (assignment) => assignmentKey(assignment) === draggedAssignmentKey,
   );
@@ -297,6 +305,18 @@ export const WeeklyDetailPage = () => {
   const canDropAssignment = (
     draggedKey: string | null,
     date: string,
+  ) => {
+    if (!draggedKey) return false;
+    const assignment = assignments.find(
+      (candidate) => assignmentKey(candidate) === draggedKey,
+    );
+    const person = assignment && staffById.get(assignment.staffId);
+    return Boolean(assignment && person && assignment.date === date);
+  };
+
+  const isUntrainedDrop = (
+    draggedKey: string | null,
+    date: string,
     department: Dept | 'CHARGE',
   ) => {
     if (!draggedKey) return false;
@@ -308,28 +328,10 @@ export const WeeklyDetailPage = () => {
       assignment &&
         person &&
         assignment.date === date &&
-        (department === 'CHARGE'
-          ? person.role === Role.ChargeNurse
-          : person.role !== Role.ChargeNurse),
-    );
-  };
-
-  const isUntrainedDrop = (
-    draggedKey: string | null,
-    date: string,
-    department: Dept | 'CHARGE',
-  ) => {
-    if (!draggedKey || department === 'CHARGE') return false;
-    const assignment = assignments.find(
-      (candidate) => assignmentKey(candidate) === draggedKey,
-    );
-    const person = assignment && staffById.get(assignment.staffId);
-    return Boolean(
-      assignment &&
-        person &&
-        assignment.date === date &&
         assignment.department !== department &&
-        !person.departments.includes(department),
+        (department === 'CHARGE'
+          ? person.role !== Role.ChargeNurse
+          : !person.departments.includes(department)),
     );
   };
 
@@ -359,7 +361,7 @@ export const WeeklyDetailPage = () => {
   ) => {
     event.preventDefault();
     const key = event.dataTransfer.getData('text/plain') || draggedAssignmentKey;
-    if (!canDropAssignment(key, date, department.department) || !key) {
+    if (!canDropAssignment(key, date) || !key) {
       setDraggedAssignmentKey(null);
       setDropTargetKey(null);
       setWarningDropTargetKey(null);
@@ -470,11 +472,35 @@ export const WeeklyDetailPage = () => {
     const person = staffById.get(assignment.staffId);
     if (!person) return null;
     const key = assignmentKey(assignment);
+    const isOnCall = segment?.state.onCall.includes(
+      `${assignment.staffId}:${assignment.date}`,
+    );
+    const onCallDepartment = isOnCall
+      ? onCallDepartmentFor(assignment.staffId, assignment.date)
+      : undefined;
+    const onCallClass =
+      onCallDepartment === Dept.PACU
+        ? ' weekly-assignment-oncall-pacu'
+        : onCallDepartment === Dept.PROC
+          ? ' weekly-assignment-oncall-proc'
+          : '';
     const personLabel = (
       <span className="weekly-assignment-person">
         <span>
           {person.firstName} {person.lastName.slice(0, 1)}.
         </span>
+        {onCallDepartment !== undefined && (
+          <>
+            <span
+              className={`weekly-marker weekly-marker-oncall weekly-marker-oncall-${onCallDepartment === Dept.PACU ? 'pacu' : 'proc'}`}
+              aria-label="On call"
+              title="On call"
+            >
+              OC
+            </span>
+            <span className="weekly-assignment-oncall-print">on call</span>
+          </>
+        )}
         {person.isLeader && (
           <span
             role="img"
@@ -496,7 +522,7 @@ export const WeeklyDetailPage = () => {
 
     if (!interactive) {
       return (
-        <div key={key} className="weekly-assignment">
+        <div key={key} className={`weekly-assignment${onCallClass}`}>
           {personLabel}
           <span className="weekly-assignment-time">
             {formatTime(assignment.startTime)}
@@ -532,7 +558,7 @@ export const WeeklyDetailPage = () => {
         key={key}
         type="button"
         draggable
-        className={`weekly-assignment${draggedAssignmentKey === key ? ' weekly-assignment-dragging' : ''}`}
+        className={`weekly-assignment${onCallClass}${draggedAssignmentKey === key ? ' weekly-assignment-dragging' : ''}`}
         onDragStart={(event) => {
           event.dataTransfer.setData('text/plain', key);
           event.dataTransfer.effectAllowed = 'move';
@@ -658,7 +684,6 @@ export const WeeklyDetailPage = () => {
                         canDropAssignment(
                           draggedAssignmentKey,
                           date,
-                          department.department,
                         ) &&
                         isUntrainedDrop(
                           draggedAssignmentKey,
@@ -685,7 +710,6 @@ export const WeeklyDetailPage = () => {
                               canDropAssignment(
                                 draggedAssignmentKey,
                                 date,
-                                department.department,
                               )
                             ) {
                               event.preventDefault();

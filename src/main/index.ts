@@ -72,7 +72,6 @@ const isDepartments = (value: unknown): value is Dept[] =>
 
 const isPreferredWorkingDays = (
   value: unknown,
-  employment: unknown,
 ): value is boolean[] | undefined => {
   if (value === undefined || (Array.isArray(value) && value.length === 0)) {
     return true;
@@ -84,12 +83,7 @@ const isPreferredWorkingDays = (
   ) {
     return false;
   }
-  const selectedDays = value.filter(Boolean).length;
-  if (selectedDays === 0 || employment === Emp.PRN) return true;
-  return (
-    (employment === Emp.FullTime && selectedDays === 4) ||
-    (employment === Emp.PartTime && selectedDays === 3)
-  );
+  return true;
 };
 
 function assertValidStaff(
@@ -120,7 +114,7 @@ function assertValidStaff(
     new Set(staff.departments).size !== staff.departments.length ||
     (staff.role === Role.ChargeNurse && staff.departments.length !== 0) ||
     !timeIsValid ||
-    !isPreferredWorkingDays(staff.preferredWorkingDays, staff.employment) ||
+    !isPreferredWorkingDays(staff.preferredWorkingDays) ||
     typeof staff.isLeader !== 'boolean' ||
     typeof staff.inOrientation !== 'boolean' ||
     (staff.canTakeCall !== undefined &&
@@ -171,7 +165,7 @@ const listStaff = (): Staff[] => {
     if (!isDepartments(departments)) {
       throw new Error(`Stored departments are invalid for staff ${row.id}.`);
     }
-    if (!isPreferredWorkingDays(preferredWorkingDays, row.employment)) {
+    if (!isPreferredWorkingDays(preferredWorkingDays)) {
       throw new Error(
         `Stored preferred working days are invalid for staff ${row.id}.`,
       );
@@ -345,9 +339,6 @@ function assertValidWeeklyAssignments(
           shift.kind === 'work',
       ) ||
       !isWeeklyDepartment(item.department) ||
-      (item.department === 'CHARGE'
-        ? staffer.role !== Role.ChargeNurse || item.room !== null
-        : staffer.role === Role.ChargeNurse) ||
       !validRoom ||
       typeof item.startTime !== 'string' ||
       !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(item.startTime) ||
