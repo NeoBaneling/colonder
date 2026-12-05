@@ -8,15 +8,9 @@ import {
 } from '../../../types';
 import { addDays, cellKey, dayOfWeek, weekIndex } from './engine';
 
-export type WeekendOnCall = {
-  weekStart: string;
-  staffId: number | null;
-};
-
 export type AutoOnCallSchedule = {
   onCall: string[];
   onCallDepartments: Record<string, Dept>;
-  weekendOnCall: WeekendOnCall[];
 };
 
 export const isOnCallEligible = (person: Staff): boolean =>
@@ -25,11 +19,6 @@ export const isOnCallEligible = (person: Staff): boolean =>
   person.employment !== Emp.PRN &&
   (person.departments.includes(Dept.PACU) ||
     person.departments.includes(Dept.PROC));
-
-export const isWeekendOnCallEligible = (person: Staff): boolean =>
-  isOnCallEligible(person) &&
-  person.departments.includes(Dept.PACU) &&
-  person.departments.includes(Dept.PROC);
 
 const isOnFmla = (
   staffId: number,
@@ -73,26 +62,6 @@ export const hasWeekendBoundaryLeave = (
   );
 };
 
-export const getWeekendOnCallEligibleStaff = (
-  staff: Staff[],
-  weekStart: string,
-  shifts: SegmentShift[],
-  ptoDates: string[] = [],
-  fmlaEntries: FmlaEntry[] = [],
-): Staff[] =>
-  staff.filter(
-    (person) =>
-      isWeekendOnCallEligible(person) &&
-      !isOnFmla(person.id, shifts, fmlaEntries) &&
-      !hasWeekendBoundaryLeave(
-        person.id,
-        weekStart,
-        shifts,
-        ptoDates,
-        fmlaEntries,
-      ),
-  );
-
 export const onCallTarget = (employment: Emp): number =>
   employment === Emp.FullTime ? 5 : employment === Emp.PartTime ? 3 : 0;
 
@@ -104,15 +73,13 @@ export const getAutoOnCallSchedule = (
   ptoDates: string[] = [],
   fmlaEntries: FmlaEntry[] = [],
 ): AutoOnCallSchedule => {
-  const groupedDates = new Map<number, string[]>();
-  for (const date of dates) {
-    const week = weekIndex(startDate, date);
-    groupedDates.set(week, [...(groupedDates.get(week) ?? []), date]);
-  }
-  const weeks = [...groupedDates.values()];
   const workKeys = new Set(
     shifts
-      .filter((shift) => shift.kind === 'work')
+      .filter(
+        (shift) =>
+          shift.kind === 'work' &&
+          !ptoDates.includes(cellKey(shift.staffId, shift.date)),
+      )
       .map((shift) => cellKey(shift.staffId, shift.date)),
   );
   const onCall: string[] = [];
@@ -129,53 +96,6 @@ export const getAutoOnCallSchedule = (
   );
   const datesByPerson = new Map<number, Set<string>>();
   const weeksByPerson = new Map<number, Set<number>>();
-  const weekendCounts = new Map<number, number>();
-  const weekendStaff = new Set<number>();
-  const weekendOnCall = weeks.map((weekDates, index) => {
-    const availableStaff = getWeekendOnCallEligibleStaff(
-      orderedStaff,
-      weekDates[0],
-      shifts,
-      ptoDates,
-      fmlaEntries,
-    )
-      .filter((person) => {
-        const assignedShifts =
-          (weekendCounts.get(person.id) ?? 0) +
-          (datesByPerson.get(person.id)?.size ?? 0);
-        return (
-          !weekendStaff.has(person.id) &&
-          assignedShifts + 2 <=
-            (targets.get(person.id) ?? 0)
-        );
-      })
-      .sort((a, b) => {
-        const aTarget = targets.get(a.id) ?? 1;
-        const bTarget = targets.get(b.id) ?? 1;
-        const aRatio =
-          ((weekendCounts.get(a.id) ?? 0) +
-            (datesByPerson.get(a.id)?.size ?? 0)) /
-          aTarget;
-        const bRatio =
-          ((weekendCounts.get(b.id) ?? 0) +
-            (datesByPerson.get(b.id)?.size ?? 0)) /
-          bTarget;
-        return (
-          aRatio - bRatio ||
-          ((a.id * 31 + index * 17) % 997) -
-            ((b.id * 31 + index * 17) % 997)
-        );
-      });
-    const person = availableStaff[0];
-    if (person) {
-      weekendStaff.add(person.id);
-      weekendCounts.set(person.id, (weekendCounts.get(person.id) ?? 0) + 2);
-    }
-    return {
-      weekStart: weekDates[0],
-      staffId: person?.id ?? null,
-    };
-  });
 
   const assign = (
     person: Staff,
@@ -202,10 +122,8 @@ export const getAutoOnCallSchedule = (
       .filter((person) => {
         const target = targets.get(person.id) ?? 0;
         const assignedDates = datesByPerson.get(person.id);
-        const totalAssigned =
-          (assignedDates?.size ?? 0) + (weekendCounts.get(person.id) ?? 0);
         return (
-          target > totalAssigned &&
+          target > (assignedDates?.size ?? 0) &&
           !assignedDates?.has(date) &&
           workKeys.has(cellKey(person.id, date)) &&
           person.role === role &&
@@ -256,5 +174,5 @@ export const getAutoOnCallSchedule = (
     if (tech) assign(tech, date, Dept.PROC);
   }
 
-  return { onCall, onCallDepartments, weekendOnCall };
+  return { onCall, onCallDepartments };
 };

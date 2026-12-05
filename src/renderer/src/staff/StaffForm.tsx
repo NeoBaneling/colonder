@@ -12,6 +12,7 @@ import { IpcField } from './IpcField';
 import { DayControl } from '../settings/DayControl';
 import {
   formToStaff,
+  getPreferredWorkingDaysWarning,
   staffFormSchema,
   staffToForm,
   type StaffFormData,
@@ -379,18 +380,21 @@ export const StaffForm = () => {
                       ))}
                     </div>
                     <p
-                      className='min-h-4 text-xs text-cherry-600'
+                      className='min-h-4 text-xs text-bronze-600'
                       role={
-                        touched.preferredWorkingDays &&
-                        errors.preferredWorkingDays
-                          ? 'alert'
+                        getPreferredWorkingDaysWarning(
+                          values.employment,
+                          values.preferredWorkingDays,
+                        )
+                          ? 'status'
                           : undefined
                       }
                       aria-live='polite'
                     >
-                      {touched.preferredWorkingDays &&
-                        typeof errors.preferredWorkingDays === 'string' &&
-                        errors.preferredWorkingDays}
+                      {getPreferredWorkingDaysWarning(
+                        values.employment,
+                        values.preferredWorkingDays,
+                      ) ?? ' '}
                     </p>
                   </div>
                   <IpcField staffNames={staffNames} />
