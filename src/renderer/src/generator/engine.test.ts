@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Dept, Emp, Role, type ScheduleSegment, type Staff } from '../../../types';
+import { Dept, Role, type ScheduleSegment, type Staff } from '../../../types';
 import {
   cellKey,
   dailyCounts,
@@ -18,7 +18,7 @@ import {
 const staffMember = (
   id: number,
   role: Role,
-  employment = Emp.FullTime,
+  workingDays: number | undefined = 4,
   overrides: Partial<Staff> = {},
 ): Staff => ({
   id,
@@ -26,7 +26,7 @@ const staffMember = (
   lastName: 'Member',
   title: role === Role.Nurse ? 'RN' : 'Tech',
   role,
-  employment,
+  workingDays,
   departments: [],
   startTime: '07:00',
   isLeader: false,
@@ -251,11 +251,43 @@ describe('six-week schedule engine', () => {
     }
   });
 
+  it('uses Working days as the weekly shift count while preferences take precedence', () => {
+    const fiveDayStaff = staffMember(1, Role.Nurse, 5);
+    const fiveDayShifts = generateSegmentShifts(
+      [fiveDayStaff],
+      dates.slice(0, 5),
+      [],
+      [],
+      startDate,
+      12,
+    );
+    expect(fiveDayShifts.filter((shift) => shift.kind === 'work')).toHaveLength(
+      5,
+    );
+
+    const preferredStaff = staffMember(2, Role.Nurse, 5, {
+      preferredWorkingDays: [false, true, true, false, false, false, false],
+    });
+    const preferredShifts = generateSegmentShifts(
+      [preferredStaff],
+      dates.slice(0, 5),
+      [],
+      [],
+      startDate,
+      12,
+    );
+    expect(
+      preferredShifts
+        .filter((shift) => shift.kind === 'work')
+        .map((shift) => shift.date),
+    ).toEqual(dates.slice(0, 2));
+  });
+
   it('locks PRN commitments out of target totals and never schedules PRN elsewhere', () => {
     const commitment = cellKey(1, dates[0]);
     const staff = [
-      staffMember(1, Role.Nurse, Emp.PRN),
-      staffMember(2, Role.Tech, Emp.FullTime, { inOrientation: true }),
+      staffMember(1, Role.PRN, undefined),
+      staffMember(2, Role.Tech, 4, { inOrientation: true }),
     ];
     const shifts = generateSegmentShifts(
       staff,
@@ -286,7 +318,7 @@ describe('six-week schedule engine', () => {
 
   it('respects preferred weekdays and prioritizes PROC coverage by role', () => {
     const preferredDays = [false, true, true, true, true, false, false];
-    const preferredStaff = staffMember(1, Role.Nurse, Emp.FullTime, {
+    const preferredStaff = staffMember(1, Role.Nurse, 4, {
       preferredWorkingDays: preferredDays,
     });
     const preferredShifts = generateSegmentShifts(
@@ -306,12 +338,12 @@ describe('six-week schedule engine', () => {
 
     const procStaff = [
       ...Array.from({ length: 3 }, (_, index) =>
-        staffMember(index + 1, Role.Nurse, Emp.FullTime, {
+        staffMember(index + 1, Role.Nurse, 4, {
           departments: [Dept.PROC],
         }),
       ),
       ...Array.from({ length: 3 }, (_, index) =>
-        staffMember(index + 4, Role.Tech, Emp.FullTime, {
+        staffMember(index + 4, Role.Tech, 4, {
           departments: [Dept.PROC],
         }),
       ),
@@ -332,11 +364,11 @@ describe('six-week schedule engine', () => {
     }
   });
 
-  it('schedules CSLs by employment type, covers every workday when possible, and excludes them from targets', () => {
+  it('schedules staff for their working-day count, covers every workday when possible, and excludes charge nurses from targets', () => {
     const chargeStaff = [
       staffMember(1, Role.ChargeNurse),
       staffMember(2, Role.ChargeNurse),
-      staffMember(3, Role.ChargeNurse, Emp.PartTime),
+      staffMember(3, Role.ChargeNurse, 3),
     ];
     const weekDates = dates.slice(0, 5);
     const shifts = generateSegmentShifts(
@@ -411,11 +443,11 @@ describe('six-week schedule engine', () => {
     ).toMatchObject([{ date: ptoDate }]);
   });
 
-  it('schedules PRN CSLs only on selected commitment days', () => {
+  it('schedules PRN staff only on selected commitment days', () => {
     const commitment = cellKey(1, dates[0]);
-    const chargeStaff = [staffMember(1, Role.ChargeNurse, Emp.PRN)];
+    const prnStaff = [staffMember(1, Role.PRN, undefined)];
     const shifts = generateSegmentShifts(
-      chargeStaff,
+      prnStaff,
       dates.slice(0, 5),
       [],
       [commitment],

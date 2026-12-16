@@ -377,7 +377,10 @@
     height: auto;
   }
 
-  body:has(.weekly-schedule-grid) .weekly-schedule-grid thead th:not(:first-child),
+  body:has(.weekly-schedule-grid)
+    .weekly-schedule-grid
+    thead
+    th:not(:first-child),
   body:has(.weekly-schedule-grid) .weekly-schedule-grid tbody td {
     border-left: 1px solid #d5e0e0;
   }
@@ -446,7 +449,9 @@
     color: var(--color-white) !important;
   }
 
-  body:has(.weekly-schedule-grid) .weekly-assignment-oncall-pacu .weekly-assignment-time {
+  body:has(.weekly-schedule-grid)
+    .weekly-assignment-oncall-pacu
+    .weekly-assignment-time {
     color: var(--color-white) !important;
   }
 
@@ -2690,6 +2695,15 @@
     background: var(--color-grey-100);
     color: var(--color-white);
     cursor: not-allowed;
+  }
+
+  .schedule-weekend-dates {
+    padding-top: 0.35rem;
+    padding-left: 0.35rem;
+    color: var(--color-mint-600);
+    font-size: 0.6rem;
+    line-height: 1.1;
+    text-align: left;
   }
 
   .schedule-weekend-options {

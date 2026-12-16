@@ -138,7 +138,7 @@ const seedConfirmedSchedule = async (
           lastName: 'Nurse',
           title: 'RN',
           role: 0,
-          employment: 0,
+          workingDays: 4,
           departments: [0],
           startTime: '07:00',
           isLeader: false,
@@ -153,7 +153,7 @@ const seedConfirmedSchedule = async (
             ...additionalPerson,
             title: 'RN',
             role: additionalPerson.role ?? 0,
-            employment: 0,
+            workingDays: 4,
             departments: additionalPerson.departments ?? [0],
             isLeader: false,
             inOrientation: false,
@@ -313,7 +313,7 @@ test('edits PTO in review without recalculating the schedule', async () => {
           lastName: 'Nurse',
           title: 'RN',
           role: 0,
-          employment: 0,
+          workingDays: 4,
           departments: [0],
           startTime: '07:00',
           isLeader: false,
@@ -557,7 +557,7 @@ test('on-call mode auto-applies weekdays and supports all weekend staff', async 
           lastName: 'Dual',
           title: 'RN',
           role: 0,
-          employment: 0,
+          workingDays: 4,
           departments: [0, 1],
           startTime: '07:00',
           isLeader: false,
@@ -570,7 +570,7 @@ test('on-call mode auto-applies weekdays and supports all weekend staff', async 
           lastName: 'Dual',
           title: 'RN',
           role: 0,
-          employment: 1,
+          workingDays: 3,
           departments: [0, 1],
           startTime: '07:00',
           isLeader: false,
@@ -583,7 +583,7 @@ test('on-call mode auto-applies weekdays and supports all weekend staff', async 
           lastName: 'Only',
           title: 'RN',
           role: 0,
-          employment: 0,
+          workingDays: 4,
           departments: [0],
           startTime: '07:00',
           isLeader: false,
@@ -596,7 +596,7 @@ test('on-call mode auto-applies weekdays and supports all weekend staff', async 
           lastName: 'Only',
           title: 'RN',
           role: 0,
-          employment: 0,
+          workingDays: 4,
           departments: [1],
           startTime: '07:00',
           isLeader: false,
@@ -609,7 +609,7 @@ test('on-call mode auto-applies weekdays and supports all weekend staff', async 
           lastName: 'Staff',
           title: 'RN',
           role: 0,
-          employment: 0,
+          workingDays: 4,
           departments: [0, 1],
           startTime: '07:00',
           isLeader: false,
@@ -622,7 +622,7 @@ test('on-call mode auto-applies weekdays and supports all weekend staff', async 
           lastName: 'Staff',
           title: 'RN',
           role: 0,
-          employment: 0,
+          workingDays: 4,
           departments: [2],
           startTime: '07:00',
           isLeader: false,
@@ -635,7 +635,7 @@ test('on-call mode auto-applies weekdays and supports all weekend staff', async 
           lastName: 'Staff',
           title: 'RN',
           role: 2,
-          employment: 0,
+          workingDays: 4,
           departments: [],
           startTime: '07:00',
           isLeader: false,
@@ -648,7 +648,7 @@ test('on-call mode auto-applies weekdays and supports all weekend staff', async 
           lastName: 'Friday',
           title: 'RN',
           role: 0,
-          employment: 0,
+          workingDays: 4,
           departments: [0, 1],
           startTime: '07:00',
           isLeader: false,
@@ -661,7 +661,7 @@ test('on-call mode auto-applies weekdays and supports all weekend staff', async 
           lastName: 'Monday',
           title: 'RN',
           role: 0,
-          employment: 0,
+          workingDays: 4,
           departments: [0, 1],
           startTime: '07:00',
           isLeader: false,
@@ -674,7 +674,7 @@ test('on-call mode auto-applies weekdays and supports all weekend staff', async 
           lastName: 'Fmla',
           title: 'RN',
           role: 0,
-          employment: 0,
+          workingDays: 4,
           departments: [0, 1],
           startTime: '07:00',
           isLeader: false,
@@ -688,7 +688,7 @@ test('on-call mode auto-applies weekdays and supports all weekend staff', async 
             lastName: `Nurse${index + 1}`,
             title: 'RN',
             role: 0,
-            employment: 0,
+            workingDays: 4,
             departments: [0, 1],
             startTime: '07:00',
             isLeader: false,
@@ -703,7 +703,7 @@ test('on-call mode auto-applies weekdays and supports all weekend staff', async 
             lastName: `Tech${index + 1}`,
             title: 'Tech',
             role: 1,
-            employment: 0,
+            workingDays: 4,
             departments: [1],
             startTime: '07:00',
             isLeader: false,
@@ -790,6 +790,9 @@ test('on-call mode auto-applies weekdays and supports all weekend staff', async 
     await expect(
       page.getByRole('region', { name: 'On-call mode' }),
     ).toBeVisible();
+    await expect(page.locator('.schedule-weekend-dates').first()).toHaveText(
+      '10/10 - 10/11',
+    );
     for (const action of ['Undo', 'Redo', 'Regenerate']) {
       await expect(page.getByRole('button', { name: action })).toHaveCount(0);
     }
@@ -1287,7 +1290,7 @@ test('creates, edits, reloads, and deletes staff in SQLite', async () => {
     await page.getByLabel('Job title').fill('Senior RN');
     await page.getByLabel('Preferred start time').fill('08:15');
     await page.getByLabel('Role').selectOption('1');
-    await page.getByLabel('Employment').selectOption('1');
+    await page.getByRole('button', { name: '3 days, Part time' }).click();
     const leaderToggle = page
       .locator('.toggle')
       .filter({ has: page.getByRole('switch', { name: 'Leader' }) });
@@ -1309,7 +1312,7 @@ test('creates, edits, reloads, and deletes staff in SQLite', async () => {
             lastName: 'First',
             title: 'Senior RN',
             role: 1,
-            employment: 1,
+            workingDays: 3,
             startTime: '08:15',
             departments: [1],
             isLeader: true,
@@ -1338,7 +1341,9 @@ test('creates, edits, reloads, and deletes staff in SQLite', async () => {
       '8:15 AM',
     );
     await expect(page.getByLabel('Role')).toHaveValue('1');
-    await expect(page.getByLabel('Employment')).toHaveValue('1');
+    await expect(
+      page.getByRole('button', { name: '3 days, Part time' }),
+    ).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('switch', { name: 'PROC' })).toBeChecked();
     await expect(page.getByRole('switch', { name: 'PACU' })).not.toBeChecked();
     await expect(page.getByRole('switch', { name: 'PRE' })).not.toBeChecked();
@@ -1395,7 +1400,7 @@ test('creates and confirms a six-week schedule', async () => {
           lastName: 'Nurse',
           title: 'RN',
           role: 0,
-          employment: 0,
+          workingDays: 4,
           departments: [0],
           startTime: '07:00',
           isLeader: false,
@@ -1406,8 +1411,7 @@ test('creates and confirms a six-week schedule', async () => {
           firstName: 'Penny',
           lastName: 'Prn',
           title: 'RN',
-          role: 0,
-          employment: 2,
+          role: 3,
           departments: [0],
           startTime: '07:00',
           isLeader: false,
@@ -2004,7 +2008,7 @@ test('creates a CSL and schedules CHARGE coverage', async () => {
         lastName: 'Charge',
         title: 'Charge Nurse',
         role: 2,
-        employment: 0,
+        workingDays: 4,
         departments: [],
         startTime: '07:00',
         isLeader: false,
@@ -2105,7 +2109,7 @@ test('handles clean, saved, and discarded schedule drafts when leaving', async (
         lastName: 'Nurse',
         title: 'RN',
         role: 0,
-        employment: 0,
+        workingDays: 4,
         departments: [0, 2],
         startTime: '07:00',
         isLeader: false,
@@ -2703,7 +2707,7 @@ test('prompts users with no staff to add their first staff member', async () => 
   }
 });
 
-test('allows staff preferred working days outside typical employment counts', async () => {
+test('requires preferred days to match Working days and resets days when leaving PRN', async () => {
   const userDataPath = await mkdtemp(
     join(tmpdir(), 'colonder-staff-days-e2e-'),
   );
@@ -2727,26 +2731,17 @@ test('allows staff preferred working days outside typical employment counts', as
     await page.getByRole('button', { name: 'Tue' }).click();
     await page.getByRole('button', { name: 'Wed' }).click();
     await expect(
-      page
-        .getByRole('status')
-        .filter({
-          hasText:
-            'Full time employees typically work four days, but you have three.',
-        }),
-    ).toBeVisible();
+      page.getByRole('button', { name: 'Save', exact: true }),
+    ).toBeDisabled();
+    await page.getByRole('button', { name: 'Thu' }).click();
     await expect(
       page.getByRole('button', { name: 'Save', exact: true }),
     ).toBeEnabled();
-    await page.getByRole('button', { name: 'Thu' }).click();
-    await page.getByRole('button', { name: 'Fri' }).click();
+    await page.getByRole('button', { name: '3 days, Part time' }).click();
     await expect(
-      page
-        .getByRole('status')
-        .filter({
-          hasText:
-            'Full time employees typically work four days, but you have five. Double-check that this is correct.',
-        }),
-    ).toBeVisible();
+      page.getByRole('button', { name: 'Save', exact: true }),
+    ).toBeDisabled();
+    await page.getByRole('button', { name: 'Thu' }).click();
     await expect(
       page.getByRole('button', { name: 'Save', exact: true }),
     ).toBeEnabled();
@@ -2758,7 +2753,39 @@ test('allows staff preferred working days outside typical employment counts', as
         expect.arrayContaining([
           expect.objectContaining({
             firstName: 'Ada',
-            preferredWorkingDays: [false, true, true, true, true, true, false],
+            workingDays: 3,
+            preferredWorkingDays: [false, true, true, true, false, false, false],
+          }),
+        ]),
+      );
+
+    await page.getByRole('button', { name: 'Add staff' }).click();
+    await page.getByLabel('First name').fill('Penny');
+    await page.getByLabel('Last name').fill('Prn');
+    await page.getByLabel('Job title').fill('RN');
+    const prnProcToggle = page.getByRole('switch', { name: 'PROC' });
+    await page
+      .locator('label.toggle')
+      .filter({ has: prnProcToggle })
+      .click();
+    await page.getByLabel('Role').selectOption('3');
+    await expect(
+      page.getByRole('button', { name: '4 days, Full time' }),
+    ).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Mon' })).toBeDisabled();
+    await page.getByLabel('Role').selectOption('0');
+    await expect(
+      page.getByRole('button', { name: '4 days, Full time' }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect
+      .poll(() => page.evaluate(() => window.staff.list()))
+      .toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            firstName: 'Penny',
+            role: 0,
+            workingDays: 4,
           }),
         ]),
       );

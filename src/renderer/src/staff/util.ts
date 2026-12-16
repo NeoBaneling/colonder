@@ -1,5 +1,5 @@
 import * as yup from 'yup';
-import { Dept, Emp, Role, Staff } from '../../../types';
+import { Dept, Role, Staff } from '../../../types';
 
 export type StaffFormData = Omit<Staff, 'id' | 'departments'> & {
   id?: number;
@@ -7,41 +7,6 @@ export type StaffFormData = Omit<Staff, 'id' | 'departments'> & {
   isPacu: boolean;
   isPreop: boolean;
   preferredWorkingDays: boolean[];
-};
-
-const preferredDayCount = (employment: Emp): number | undefined =>
-  employment === Emp.FullTime ? 4 : employment === Emp.PartTime ? 3 : undefined;
-
-const dayCountWords = [
-  'zero',
-  'one',
-  'two',
-  'three',
-  'four',
-  'five',
-  'six',
-  'seven',
-];
-
-export const getPreferredWorkingDaysWarning = (
-  employment: Emp,
-  days: boolean[],
-): string | null => {
-  const expectedDays = preferredDayCount(employment);
-  const selectedDays = days.filter(Boolean).length;
-  if (
-    selectedDays === 0 ||
-    expectedDays === undefined ||
-    selectedDays === expectedDays
-  ) {
-    return null;
-  }
-
-  const employmentLabel =
-    employment === Emp.FullTime ? 'Full time' : 'Part time';
-  const expectedDayWord = dayCountWords[expectedDays];
-  const selectedDayWord = dayCountWords[selectedDays];
-  return `${employmentLabel} employees typically work ${expectedDayWord} days, but you have ${selectedDayWord}. Double-check that this is correct.`;
 };
 
 export const staffFormSchema = yup
@@ -52,12 +17,18 @@ export const staffFormSchema = yup
     title: yup.string().required('Job title is required'),
     role: yup
       .number()
-      .oneOf([Role.Nurse, Role.Tech, Role.ChargeNurse])
+      .oneOf([Role.Nurse, Role.PRN, Role.Tech, Role.ChargeNurse])
       .required(),
-    employment: yup
+    workingDays: yup
       .number()
-      .oneOf([Emp.FullTime, Emp.PartTime, Emp.PRN])
-      .required(),
+      .integer()
+      .min(1)
+      .max(7)
+      .when('role', {
+        is: Role.PRN,
+        then: (schema) => schema.optional(),
+        otherwise: (schema) => schema.required('Working days is required'),
+      }),
     isProc: yup.boolean().required(),
     isPacu: yup.boolean().required(),
     isPreop: yup.boolean().required(),
@@ -78,6 +49,25 @@ export const staffFormSchema = yup
     canTakeCall: yup.boolean().required(),
     ipcIds: yup.array().of(yup.number().integer().required()).required(),
   })
+  .test(
+    'preferred-working-days-count',
+    'Preferred working days must match Working days or be empty',
+    function (values) {
+      if (values?.role === Role.PRN) return true;
+      const selectedDays =
+        values?.preferredWorkingDays?.filter(Boolean).length ?? 0;
+      if (
+        selectedDays === 0 ||
+        selectedDays === values?.workingDays
+      ) {
+        return true;
+      }
+      return this.createError({
+        path: 'preferredWorkingDays',
+        message: 'Select the same number of preferred days as Working days, or clear them all',
+      });
+    },
+  )
   .test(
     'at-least-one-department',
     'Select at least one department',
@@ -130,7 +120,9 @@ export const formToStaff = (form: StaffFormData): Omit<Staff, 'id'> => {
     lastName: form.lastName,
     title: form.title,
     role: form.role,
-    employment: form.employment,
+    ...(form.workingDays !== undefined
+      ? { workingDays: form.workingDays }
+      : {}),
     departments,
     startTime: form.startTime,
     ...(form.preferredWorkingDays.some(Boolean)

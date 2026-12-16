@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   Dept,
-  Emp,
   Role,
   sortStaffByDepartment,
   type ScheduleSegment,
@@ -26,7 +25,7 @@ const staffMember = (
   lastName: 'Member',
   title: role === Role.Tech ? 'Tech' : 'RN',
   role,
-  employment: Emp.FullTime,
+  workingDays: 4,
   departments,
   startTime: '07:00',
   isLeader: false,
@@ -88,6 +87,10 @@ describe('weekly schedule generation', () => {
         firstName: 'Ada',
         lastName: 'Lovelace',
       }),
+      staffMember(5, [Dept.PACU], Role.PRN, {
+        firstName: 'Zoe',
+        lastName: 'Prn',
+      }),
       staffMember(4, [Dept.PACU], Role.ChargeNurse, {
         firstName: 'Zoe',
         lastName: 'Charge',
@@ -95,7 +98,7 @@ describe('weekly schedule generation', () => {
     ];
 
     expect(sortStaffByDepartment(staff).map((person) => person.id)).toEqual([
-      4, 1, 3, 2,
+      1, 3, 5, 2, 4,
     ]);
   });
 

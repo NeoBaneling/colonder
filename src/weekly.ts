@@ -261,7 +261,7 @@ export const generateWeeklyAssignments = (
         )[0];
 
     for (const [room] of procRooms) {
-      for (const role of [Role.Nurse, Role.Tech]) {
+      for (const role of [Role.Nurse, Role.Tech] as const) {
         const person = chooseCandidate(Dept.PROC, role, '07:00', room);
         if (person) assign(person, Dept.PROC, room);
       }

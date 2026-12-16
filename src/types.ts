@@ -2,11 +2,6 @@ export enum Role {
   Nurse,
   Tech,
   ChargeNurse,
-}
-
-export enum Emp {
-  FullTime,
-  PartTime,
   PRN,
 }
 
@@ -22,7 +17,7 @@ export interface Staff {
   lastName: string;
   title: string;
   role: Role;
-  employment: Emp;
+  workingDays?: number;
   departments: Dept[];
   /* format HH:MM */
   startTime: string;
@@ -36,19 +31,19 @@ export interface Staff {
 export const sortStaffByDepartment = <
   T extends Pick<
     Staff,
-    'firstName' | 'lastName' | 'id' | 'role' | 'employment'
+    'firstName' | 'lastName' | 'id' | 'role'
   >,
 >(
   staff: T[],
 ): T[] =>
   [...staff].sort((a, b) => {
     const category = (person: T) =>
-      person.role === Role.ChargeNurse
+      person.role === Role.Nurse
         ? 0
-        : person.employment === Emp.PRN
-          ? 2
-          : person.role === Role.Nurse
-            ? 1
+        : person.role === Role.PRN
+          ? 1
+          : person.role === Role.Tech
+            ? 2
             : 3;
     return (
       category(a) - category(b) ||

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { Emp, Role } from '../../../types';
+import { Role } from '../../../types';
 import {
-  getPreferredWorkingDaysWarning,
   staffFormSchema,
   type StaffFormData,
 } from './util';
@@ -11,7 +10,7 @@ const validStaffForm: StaffFormData = {
   lastName: 'Lovelace',
   title: 'Nurse',
   role: Role.Nurse,
-  employment: Emp.FullTime,
+  workingDays: 4,
   isProc: true,
   isPacu: false,
   isPreop: false,
@@ -70,7 +69,7 @@ describe('staffFormSchema', () => {
     ).resolves.toMatchObject({ canTakeCall: true });
   });
 
-  it('allows preferred-day counts that differ from typical employment patterns', async () => {
+  it('requires preferred working days to match the selected count or be empty', async () => {
     const fourDays = [false, true, true, true, true, false, false];
     const threeDays = [false, true, true, true, false, false, false];
 
@@ -84,42 +83,43 @@ describe('staffFormSchema', () => {
       staffFormSchema.validate({
         ...validStaffForm,
         preferredWorkingDays: threeDays,
-        employment: Emp.PartTime,
       }),
-    ).resolves.toMatchObject({ preferredWorkingDays: threeDays });
+    ).rejects.toMatchObject({
+      path: 'preferredWorkingDays',
+      message: 'Select the same number of preferred days as Working days, or clear them all',
+    });
     await expect(
       staffFormSchema.validate({
         ...validStaffForm,
+        workingDays: 3,
         preferredWorkingDays: threeDays,
       }),
     ).resolves.toMatchObject({ preferredWorkingDays: threeDays });
-    expect(
-      getPreferredWorkingDaysWarning(Emp.FullTime, [
-        false,
-        true,
-        true,
-        true,
-        true,
-        true,
-        false,
-      ]),
-    ).toBe(
-      'Full time employees typically work four days, but you have five. Double-check that this is correct.',
-    );
-    expect(getPreferredWorkingDaysWarning(Emp.PartTime, threeDays)).toBeNull();
-    expect(
-      getPreferredWorkingDaysWarning(Emp.PartTime, [
-        false,
-        true,
-        true,
-        false,
-        false,
-        false,
-        false,
-      ]),
-    ).toBe(
-      'Part time employees typically work three days, but you have two. Double-check that this is correct.',
-    );
+  });
+
+  it('requires Working days from one through seven for non-PRN roles', async () => {
+    for (const workingDays of [1, 7]) {
+      await expect(
+        staffFormSchema.validate({ ...validStaffForm, workingDays }),
+      ).resolves.toMatchObject({ workingDays });
+    }
+
+    for (const workingDays of [0, 8, 2.5, undefined]) {
+      await expect(
+        staffFormSchema.validate({ ...validStaffForm, workingDays }),
+      ).rejects.toThrow();
+    }
+  });
+
+  it('allows PRN roles to omit Working days', async () => {
+    const prnForm = {
+      ...validStaffForm,
+      role: Role.PRN,
+      workingDays: undefined,
+    };
+    const validated = await staffFormSchema.validate(prnForm);
+    expect(validated.role).toBe(Role.PRN);
+    expect(validated).not.toHaveProperty('workingDays');
   });
 
   it('accepts charge nurses without departments', async () => {
