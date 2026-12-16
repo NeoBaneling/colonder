@@ -1,7 +1,7 @@
 import { useEffect, useState, type ChangeEvent } from 'react';
 import { Field, Form, Formik } from 'formik';
 import { useNavigate, useParams } from 'react-router';
-import { Emp, Role, type Staff } from '../../../types';
+import { Role, type Staff } from '../../../types';
 import { Button } from '../inputs/Button';
 import { TextField } from '../inputs/TextField';
 import { Toggle } from '../inputs/Toggle';
@@ -12,7 +12,6 @@ import { IpcField } from './IpcField';
 import { DayControl } from '../settings/DayControl';
 import {
   formToStaff,
-  getPreferredWorkingDaysWarning,
   staffFormSchema,
   staffToForm,
   type StaffFormData,
@@ -23,7 +22,7 @@ const emptyStaff: StaffFormData = {
   lastName: '',
   title: '',
   role: Role.Nurse,
-  employment: Emp.FullTime,
+  workingDays: 4,
   isProc: false,
   isPacu: false,
   isPreop: false,
@@ -180,6 +179,7 @@ export const StaffForm = () => {
               isValid,
               isValidating,
               setFieldValue,
+              setFieldTouched,
               setValues,
               values,
               status,
@@ -206,27 +206,6 @@ export const StaffForm = () => {
                       reserveErrorSpace
                     />
                     <div className='flex flex-1 flex-col gap-2'>
-                      <label htmlFor='employment'>Employment type</label>
-                      <Field
-                        as='select'
-                        id='employment'
-                        aria-label='Employment'
-                        name='employment'
-                        onChange={(event: ChangeEvent<HTMLSelectElement>) => {
-                          void setFieldValue(
-                            'employment',
-                            Number(event.currentTarget.value),
-                          );
-                        }}
-                      >
-                        <option value={Emp.FullTime}>Full time</option>
-                        <option value={Emp.PartTime}>Part time</option>
-                        <option value={Emp.PRN}>PRN</option>
-                      </Field>
-                    </div>
-                  </div>
-                  <div className='flex flex-row space-between gap-6'>
-                    <div className='flex flex-1 flex-col gap-2'>
                       <label htmlFor='role'>Role</label>
                       <Field
                         as='select'
@@ -234,11 +213,20 @@ export const StaffForm = () => {
                         aria-label='Role'
                         name='role'
                         onChange={(event: ChangeEvent<HTMLSelectElement>) => {
-                          const role = Number(event.currentTarget.value);
+                          const role = Number(
+                            event.currentTarget.value,
+                          ) as Role;
+                          const wasPrn = values.role === Role.PRN;
                           void setValues(
                             {
                               ...values,
                               role,
+                              workingDays:
+                                role === Role.PRN
+                                  ? undefined
+                                  : wasPrn
+                                    ? 4
+                                    : values.workingDays,
                               ...(role === Role.ChargeNurse
                                 ? {
                                     isProc: false,
@@ -252,10 +240,13 @@ export const StaffForm = () => {
                         }}
                       >
                         <option value={Role.Nurse}>Nurse</option>
+                        <option value={Role.PRN}>PRN</option>
                         <option value={Role.Tech}>Tech</option>
                         <option value={Role.ChargeNurse}>Charge Nurse</option>
                       </Field>
                     </div>
+                  </div>
+                  <div className='flex flex-row space-between gap-6'>
                     <TextField
                       name='startTime'
                       label='Preferred start time'
@@ -366,8 +357,64 @@ export const StaffForm = () => {
                     </div>
                   </div>
                   <div className='flex flex-col gap-2'>
+                    <label>Working days</label>
+                    <div
+                      className={`flex flex-row gap-2 ${values.role === Role.PRN ? 'staff-departments-disabled' : ''}`}
+                      role='group'
+                      aria-label='Working days'
+                      aria-disabled={values.role === Role.PRN}
+                    >
+                      {Array.from({ length: 7 }, (_, index) => {
+                        const value = index + 1;
+                        const subtitle =
+                          value === 3
+                            ? 'Part time'
+                            : value === 4
+                              ? 'Full time'
+                              : undefined;
+                        return (
+                          <button
+                            key={value}
+                            type='button'
+                            aria-pressed={values.workingDays === value}
+                            aria-label={`${value} days${subtitle ? `, ${subtitle}` : ''}`}
+                            disabled={values.role === Role.PRN}
+                            className={`flex h-15 w-15 cursor-pointer flex-col justify-center gap-1 rounded-2xl border border-grey-200 font-sans font-semibold hover:border-mint-600 hover:bg-mint-50 sm:h-20 sm:w-20 ${values.workingDays === value ? 'border-2 border-mint-600 bg-mint-100 text-mint-600' : ''} disabled:cursor-not-allowed disabled:opacity-50`}
+                            onClick={() => {
+                              void setFieldValue('workingDays', value, true);
+                              void setFieldTouched(
+                                'preferredWorkingDays',
+                                true,
+                                false,
+                              );
+                            }}
+                          >
+                            {value}
+                            {subtitle && (
+                              <span className='text-xs font-normal'>
+                                {subtitle}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p
+                      className='min-h-4 text-xs text-cherry-600'
+                      role={touched.workingDays && errors.workingDays ? 'alert' : undefined}
+                      aria-live='polite'
+                    >
+                      {touched.workingDays &&
+                      typeof errors.workingDays === 'string'
+                        ? errors.workingDays
+                        : ' '}
+                    </p>
+                  </div>
+                  <div className='flex flex-col gap-2'>
                     <label>Preferred working days (optional)</label>
-                    <div className='flex flex-row gap-2'>
+                    <div
+                      className={`flex flex-row gap-2 ${values.role === Role.PRN ? 'staff-departments-disabled' : ''}`}
+                    >
                       {values.preferredWorkingDays.map((day, index) => (
                         <DayControl
                           key={days[index]}
@@ -376,25 +423,19 @@ export const StaffForm = () => {
                           value={day}
                           fieldName='preferredWorkingDays'
                           validateOnChange
+                          disabled={values.role === Role.PRN}
                         />
                       ))}
                     </div>
                     <p
-                      className='min-h-4 text-xs text-bronze-600'
-                      role={
-                        getPreferredWorkingDaysWarning(
-                          values.employment,
-                          values.preferredWorkingDays,
-                        )
-                          ? 'status'
-                          : undefined
-                      }
+                      className='min-h-4 text-xs text-cherry-600'
+                      role={touched.preferredWorkingDays && errors.preferredWorkingDays ? 'alert' : undefined}
                       aria-live='polite'
                     >
-                      {getPreferredWorkingDaysWarning(
-                        values.employment,
-                        values.preferredWorkingDays,
-                      ) ?? ' '}
+                      {values.role !== Role.PRN &&
+                      typeof errors.preferredWorkingDays === 'string'
+                        ? errors.preferredWorkingDays
+                        : ' '}
                     </p>
                   </div>
                   <IpcField staffNames={staffNames} />

@@ -5,7 +5,6 @@ import { basename, join } from 'node:path';
 import {
   Dept,
   DEFAULT_SETTINGS,
-  Emp,
   isSettings,
   Role,
   type ScheduleSegment,
@@ -29,7 +28,7 @@ type StaffRow = {
   lastName: string;
   title: string;
   role: number;
-  employment: number;
+  workingDays: number | null;
   departments: string;
   startTime: string;
   preferredWorkingDays: string;
@@ -86,8 +85,12 @@ const isPreferredWorkingDays = (
   return true;
 };
 
+const isValidWorkingDays = (value: unknown): value is number =>
+  Number.isInteger(value) && Number(value) >= 1 && Number(value) <= 7;
+
 function assertValidStaff(
   value: unknown,
+  allowPreferredDayMismatch = false,
 ): asserts value is Omit<Staff, 'id'> {
   if (typeof value !== 'object' || value === null) {
     throw new TypeError('Invalid staff record.');
@@ -105,16 +108,22 @@ function assertValidStaff(
     staff.lastName.trim().length === 0 ||
     typeof staff.title !== 'string' ||
     (staff.role !== Role.Nurse &&
+      staff.role !== Role.PRN &&
       staff.role !== Role.Tech &&
       staff.role !== Role.ChargeNurse) ||
-    (staff.employment !== Emp.FullTime &&
-      staff.employment !== Emp.PartTime &&
-      staff.employment !== Emp.PRN) ||
+    (staff.role === Role.PRN
+      ? staff.workingDays !== undefined
+      : !isValidWorkingDays(staff.workingDays)) ||
     !isDepartments(staff.departments) ||
     new Set(staff.departments).size !== staff.departments.length ||
     (staff.role === Role.ChargeNurse && staff.departments.length !== 0) ||
     !timeIsValid ||
     !isPreferredWorkingDays(staff.preferredWorkingDays) ||
+    (!allowPreferredDayMismatch &&
+      staff.role !== Role.PRN &&
+      Array.isArray(staff.preferredWorkingDays) &&
+      staff.preferredWorkingDays.some(Boolean) &&
+      staff.preferredWorkingDays.filter(Boolean).length !== staff.workingDays) ||
     typeof staff.isLeader !== 'boolean' ||
     typeof staff.inOrientation !== 'boolean' ||
     (staff.canTakeCall !== undefined &&
@@ -131,16 +140,17 @@ const listStaff = (): Staff[] => {
   const rows = database
     .prepare(
       `SELECT id, first_name AS firstName, last_name AS lastName, title,
-              role, employment, departments, start_time AS startTime,
+              role, working_days AS workingDays, departments,
+              start_time AS startTime,
               preferred_working_days AS preferredWorkingDays,
               is_leader AS isLeader, in_orientation AS inOrientation,
               can_take_call AS canTakeCall
        FROM staff
        ORDER BY
-         CASE
-           WHEN role = ${Role.ChargeNurse} THEN 0
-           WHEN employment = ${Emp.PRN} THEN 2
-           WHEN role = ${Role.Nurse} THEN 1
+         CASE role
+           WHEN ${Role.Nurse} THEN 0
+           WHEN ${Role.PRN} THEN 1
+           WHEN ${Role.Tech} THEN 2
            ELSE 3
          END,
          first_name COLLATE NOCASE, last_name COLLATE NOCASE, id`,
@@ -174,7 +184,7 @@ const listStaff = (): Staff[] => {
     return {
       ...row,
       role: row.role as Role,
-      employment: row.employment as Emp,
+      workingDays: row.workingDays ?? undefined,
       departments,
       preferredWorkingDays:
         preferredWorkingDays?.some(Boolean) ? preferredWorkingDays : undefined,
@@ -274,19 +284,44 @@ function assertValidSegmentState(value: unknown): asserts value is SegmentState 
   }
 
   for (const staffer of state.staffSnapshot as Staff[]) {
-    assertValidStaff(staffer);
+    assertValidStaff(staffer, true);
   }
 }
+
+const migrateLegacyStaffSnapshot = (value: unknown): unknown => {
+  if (typeof value !== 'object' || value === null) return value;
+  const person = { ...value } as Record<string, unknown>;
+  if (!('employment' in person)) return person;
+
+  const employment = person.employment;
+  if (employment === 2) {
+    person.role = Role.PRN;
+    person.workingDays = undefined;
+  } else if (employment === 1) {
+    person.workingDays = 3;
+  } else if (employment === 0) {
+    person.workingDays = 4;
+  }
+  delete person.employment;
+  return person;
+};
 
 const mapSegmentRow = (row: SegmentRow): ScheduleSegment => {
   const parsedState: unknown = JSON.parse(row.state);
   if (typeof parsedState !== 'object' || parsedState === null) {
     throw new TypeError('Invalid schedule draft.');
   }
+  const parsedStateRecord = parsedState as Record<string, unknown>;
   const state = {
-    ...parsedState,
+    ...parsedStateRecord,
     fmlaEntries:
-      'fmlaEntries' in parsedState ? parsedState.fmlaEntries : [],
+      'fmlaEntries' in parsedStateRecord
+        ? parsedStateRecord.fmlaEntries
+        : [],
+    staffSnapshot:
+      Array.isArray(parsedStateRecord.staffSnapshot)
+        ? parsedStateRecord.staffSnapshot.map(migrateLegacyStaffSnapshot)
+        : parsedStateRecord.staffSnapshot,
   };
   assertValidSegmentState(state);
   return {
@@ -387,7 +422,7 @@ const saveStaff = (staff: Omit<Staff, 'id'>, id?: number): Staff => {
       const result = database
         .prepare(
           `INSERT INTO staff
-            (first_name, last_name, title, role, employment, departments,
+            (first_name, last_name, title, role, working_days, departments,
              start_time, preferred_working_days, is_leader, in_orientation,
              can_take_call)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -397,7 +432,7 @@ const saveStaff = (staff: Omit<Staff, 'id'>, id?: number): Staff => {
           staff.lastName.trim(),
           staff.title.trim(),
           staff.role,
-          staff.employment,
+          staff.workingDays ?? null,
           JSON.stringify(staff.departments),
           staff.startTime,
           JSON.stringify(staff.preferredWorkingDays ?? []),
@@ -416,7 +451,7 @@ const saveStaff = (staff: Omit<Staff, 'id'>, id?: number): Staff => {
         .prepare(
           `UPDATE staff
            SET first_name = ?, last_name = ?, title = ?, role = ?,
-               employment = ?, departments = ?, start_time = ?,
+               working_days = ?, departments = ?, start_time = ?,
                preferred_working_days = ?, is_leader = ?, in_orientation = ?,
                can_take_call = ?
            WHERE id = ?`,
@@ -426,7 +461,7 @@ const saveStaff = (staff: Omit<Staff, 'id'>, id?: number): Staff => {
           staff.lastName.trim(),
           staff.title.trim(),
           staff.role,
-          staff.employment,
+          staff.workingDays ?? null,
           JSON.stringify(staff.departments),
           staff.startTime,
           JSON.stringify(staff.preferredWorkingDays ?? []),
@@ -555,7 +590,7 @@ app.whenReady().then(() => {
       last_name TEXT NOT NULL,
       title TEXT NOT NULL DEFAULT '',
       role INTEGER NOT NULL DEFAULT 0,
-      employment INTEGER NOT NULL DEFAULT 0,
+      working_days INTEGER,
       departments TEXT NOT NULL DEFAULT '[]',
       start_time TEXT NOT NULL DEFAULT '07:00',
       is_leader INTEGER NOT NULL DEFAULT 0,
@@ -569,22 +604,46 @@ app.whenReady().then(() => {
       ({ name }) => name,
     ),
   );
+  const needsWorkingDaysMigration = !staffColumns.has('working_days');
+  const hasLegacyEmployment = staffColumns.has('employment');
   const staffMigrations = [
     ['title', "TEXT NOT NULL DEFAULT ''"],
     ['role', 'INTEGER NOT NULL DEFAULT 0'],
-    ['employment', 'INTEGER NOT NULL DEFAULT 0'],
     ['departments', "TEXT NOT NULL DEFAULT '[]'"],
     ['start_time', "TEXT NOT NULL DEFAULT '07:00'"],
     ['is_leader', 'INTEGER NOT NULL DEFAULT 0'],
     ['in_orientation', 'INTEGER NOT NULL DEFAULT 0'],
     ['can_take_call', 'INTEGER NOT NULL DEFAULT 0'],
     ['preferred_working_days', "TEXT NOT NULL DEFAULT '[]'"],
+    ['working_days', 'INTEGER'],
   ] as const;
-  for (const [column, definition] of staffMigrations) {
-    if (!staffColumns.has(column)) {
-      database.exec(`ALTER TABLE staff ADD COLUMN ${column} ${definition}`);
+  const migrateStaffColumns = database.transaction(() => {
+    for (const [column, definition] of staffMigrations) {
+      if (!staffColumns.has(column)) {
+        database.exec(`ALTER TABLE staff ADD COLUMN ${column} ${definition}`);
+      }
     }
-  }
+    if (needsWorkingDaysMigration) {
+      if (hasLegacyEmployment) {
+        database.exec(`
+          UPDATE staff
+          SET role = ${Role.PRN}, working_days = NULL
+          WHERE employment = 2;
+          UPDATE staff
+          SET working_days = CASE employment
+            WHEN 1 THEN 3
+            ELSE 4
+          END
+          WHERE employment <> 2;
+        `);
+      } else {
+        database.exec(
+          `UPDATE staff SET working_days = 4 WHERE role <> ${Role.PRN}`,
+        );
+      }
+    }
+  });
+  migrateStaffColumns();
   database.exec(`
     CREATE TABLE IF NOT EXISTS staff_ipc (
       staff_id INTEGER NOT NULL REFERENCES staff(id) ON DELETE CASCADE,

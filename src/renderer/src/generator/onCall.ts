@@ -1,6 +1,5 @@
 import {
   Dept,
-  Emp,
   Role,
   type FmlaEntry,
   type SegmentShift,
@@ -16,7 +15,7 @@ export type AutoOnCallSchedule = {
 export const isOnCallEligible = (person: Staff): boolean =>
   person.canTakeCall === true &&
   !person.inOrientation &&
-  person.employment !== Emp.PRN &&
+  person.role !== Role.PRN &&
   (person.departments.includes(Dept.PACU) ||
     person.departments.includes(Dept.PROC));
 
@@ -62,8 +61,15 @@ export const hasWeekendBoundaryLeave = (
   );
 };
 
-export const onCallTarget = (employment: Emp): number =>
-  employment === Emp.FullTime ? 5 : employment === Emp.PartTime ? 3 : 0;
+export const onCallTarget = (
+  person: Pick<Staff, 'role' | 'workingDays'>,
+): number => {
+  if (person.role === Role.PRN) return 0;
+  if (person.workingDays === undefined) {
+    throw new TypeError('Working days are required for non-PRN on-call staff.');
+  }
+  return person.workingDays >= 4 ? 5 : 3;
+};
 
 export const getAutoOnCallSchedule = (
   staff: Staff[],
@@ -92,7 +98,7 @@ export const getAutoOnCallSchedule = (
     )
     .sort((a, b) => a.id - b.id);
   const targets = new Map(
-    orderedStaff.map((person) => [person.id, onCallTarget(person.employment)]),
+    orderedStaff.map((person) => [person.id, onCallTarget(person)]),
   );
   const datesByPerson = new Map<number, Set<string>>();
   const weeksByPerson = new Map<number, Set<number>>();

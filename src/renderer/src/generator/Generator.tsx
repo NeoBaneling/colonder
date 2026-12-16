@@ -16,7 +16,6 @@ import {
 } from 'react-router';
 import {
   Dept,
-  Emp,
   Role,
   sortStaffByDepartment,
   type FmlaEntry,
@@ -34,6 +33,7 @@ import { PageContent } from '../layout/PageContent';
 import { useToast } from '../layout/Toast';
 import { TeamWelcome } from '../dashboard/TeamWelcome';
 import {
+  addDays,
   cellKey,
   dailyCounts,
   dayLabel,
@@ -83,6 +83,19 @@ const formatDate = (date: string): string =>
     day: 'numeric',
     timeZone: 'UTC',
   }).format(new Date(`${date}T00:00:00.000Z`));
+
+const formatWeekendDateRange = (date: string): string => {
+  const weekday = new Date(`${date}T00:00:00.000Z`).getUTCDay();
+  const saturday = addDays(date, (6 - weekday + 7) % 7);
+  const sunday = addDays(saturday, 1);
+  const format = (value: string) =>
+    new Intl.DateTimeFormat('en-US', {
+      month: 'numeric',
+      day: 'numeric',
+      timeZone: 'UTC',
+    }).format(new Date(`${value}T00:00:00.000Z`));
+  return `${format(saturday)} - ${format(sunday)}`;
+};
 
 const formatDateRange = (startDate: string, endDate: string): string =>
   `${formatDate(startDate)} – ${formatDate(endDate)}, ${endDate.slice(0, 4)}`;
@@ -673,7 +686,7 @@ const GeneratorPage = () => {
     [staff, state?.staffSnapshot],
   );
   const prnStaff = useMemo(
-    () => people.filter((person) => person.employment === Emp.PRN),
+    () => people.filter((person) => person.role === Role.PRN),
     [people],
   );
   const reviewCounts = state
@@ -1062,7 +1075,7 @@ const GeneratorPage = () => {
           date,
           kind: 'work',
           countsTowardTargets:
-            person.employment !== Emp.PRN &&
+            person.role !== Role.PRN &&
             person.role !== Role.ChargeNurse &&
             !person.inOrientation,
         });
@@ -1769,7 +1782,7 @@ const GeneratorPage = () => {
                 }
                 staff={
                   view === 'pto'
-                    ? people.filter((person) => person.employment !== Emp.PRN)
+                    ? people.filter((person) => person.role !== Role.PRN)
                     : prnStaff
                 }
                 dates={dates}
@@ -2071,7 +2084,7 @@ const GeneratorPage = () => {
                     {people.map((person, rowIndex) => (
                       <tr key={person.id}>
                         <th
-                          className={`schedule-name-cell ${person.employment === Emp.PRN ? 'schedule-prn-row' : ''}`}
+                          className={`schedule-name-cell ${person.role === Role.PRN ? 'schedule-prn-row' : ''}`}
                           scope='row'
                         >
                           <span className='schedule-staff-label'>
@@ -2080,7 +2093,7 @@ const GeneratorPage = () => {
                           {person.role === Role.ChargeNurse && (
                             <span className='schedule-role-label'>CSL</span>
                           )}
-                          {person.employment === Emp.PRN && (
+                          {person.role === Role.PRN && (
                             <span
                               className='schedule-prn-lock'
                               title='PRN'
@@ -2142,7 +2155,7 @@ const GeneratorPage = () => {
                             !onCallMode;
                           const canSelect =
                             shift !== undefined && !isOnCall && !onCallMode;
-                          const isPrn = person.employment === Emp.PRN;
+                          const isPrn = person.role === Role.PRN;
                           const countsTowardTargets =
                             shift?.countsTowardTargets ?? true;
                           const enabled = ptoMode
@@ -2360,7 +2373,7 @@ const GeneratorPage = () => {
                                             assignment.staffId === person.id,
                                         ).length *
                                           2}{' '}
-                                      of {onCallTarget(person.employment)}
+                                      of {onCallTarget(person)}
                                     </p>
                                     <div className='oncall-popup-actions'>
                                       {isOnCall && (
@@ -2435,7 +2448,7 @@ const GeneratorPage = () => {
                           Weekend OC
                         </th>
                         {weekGroups(dates, state.startDate).map(
-                          (group, index) => {
+                          (group) => {
                             const assignment = (state.weekendOnCall ?? []).find(
                               (entry) => entry.weekStart === group.dates[0],
                             );
@@ -2473,6 +2486,9 @@ const GeneratorPage = () => {
                                       aria-hidden='true'
                                     />
                                   </button>
+                                  <div className='schedule-weekend-dates'>
+                                    {formatWeekendDateRange(group.dates[0])}
+                                  </div>
                                   {weekendPopupWeek === group.dates[0] && (
                                     <div
                                       className='schedule-weekend-options'

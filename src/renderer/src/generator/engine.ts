@@ -1,6 +1,5 @@
 import {
   Dept,
-  Emp,
   Role,
   type FmlaEntry,
   type ScheduleSegment,
@@ -206,7 +205,7 @@ export const generateSegmentShifts = (
             staffer.preferredWorkingDays[dayOfWeek(date)]),
       );
 
-      if (staffer.employment === Emp.PRN) {
+      if (staffer.role === Role.PRN) {
         for (const date of availableDates) {
           if (prn.has(cellKey(staffer.id, date))) {
             shifts.push({
@@ -220,8 +219,10 @@ export const generateSegmentShifts = (
         continue;
       }
 
-      const desiredDays =
-        staffer.employment === Emp.FullTime ? 4 : 3;
+      if (staffer.workingDays === undefined) {
+        throw new TypeError(`Missing Working days for staff ${staffer.id}.`);
+      }
+      const desiredDays = staffer.workingDays;
       if (staffer.role === Role.ChargeNurse) {
         const selectedDates = [...availableDates]
           .sort((a, b) => {
@@ -424,9 +425,11 @@ export const validateSegment = (
   }
   for (const [week, weekDates] of groupedDates) {
     for (const person of staff) {
-      if (person.employment === Emp.PRN) continue;
-      const desired =
-        person.employment === Emp.FullTime ? 4 : 3;
+      if (person.role === Role.PRN) continue;
+      if (person.workingDays === undefined) {
+        throw new TypeError(`Missing Working days for staff ${person.id}.`);
+      }
+      const desired = person.workingDays;
       const available = weekDates.filter(
         (date) =>
           (!person.preferredWorkingDays?.some(Boolean) ||

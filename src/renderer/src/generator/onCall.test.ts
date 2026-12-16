@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Dept, Emp, Role, type SegmentShift, type Staff } from '../../../types';
+import { Dept, Role, type SegmentShift, type Staff } from '../../../types';
 import { getSegmentDates } from './engine';
 import {
   getAutoOnCallSchedule,
@@ -10,7 +10,7 @@ import {
 
 const staffMember = (
   id: number,
-  employment: Emp,
+  workingDays: number | undefined,
   departments: Dept[],
   overrides: Partial<Staff> = {},
 ): Staff => ({
@@ -19,7 +19,7 @@ const staffMember = (
   lastName: 'Member',
   title: 'RN',
   role: Role.Nurse,
-  employment,
+  ...(workingDays !== undefined ? { workingDays } : {}),
   departments,
   startTime: '07:00',
   isLeader: false,
@@ -50,16 +50,16 @@ describe('on-call schedule helpers', () => {
       })),
     );
 
-  it('caps weekday on-call assignments at employment targets', () => {
-    const fullTime = staffMember(1, Emp.FullTime, [Dept.PACU, Dept.PROC]);
-    const pacuNurse = staffMember(2, Emp.FullTime, [Dept.PACU]);
-    const procNurse = staffMember(3, Emp.FullTime, [Dept.PROC]);
-    const additionalPacuNurse = staffMember(4, Emp.FullTime, [Dept.PACU]);
-    const additionalProcNurse = staffMember(5, Emp.FullTime, [Dept.PROC]);
-    const partTime = staffMember(6, Emp.PartTime, [Dept.PROC], {
+  it('caps weekday on-call assignments by working-day count', () => {
+    const fullTime = staffMember(1, 4, [Dept.PACU, Dept.PROC]);
+    const pacuNurse = staffMember(2, 4, [Dept.PACU]);
+    const procNurse = staffMember(3, 4, [Dept.PROC]);
+    const additionalPacuNurse = staffMember(4, 4, [Dept.PACU]);
+    const additionalProcNurse = staffMember(5, 4, [Dept.PROC]);
+    const partTime = staffMember(6, 3, [Dept.PROC], {
       role: Role.Tech,
     });
-    const procTech = staffMember(7, Emp.FullTime, [Dept.PROC], {
+    const procTech = staffMember(7, 4, [Dept.PROC], {
       role: Role.Tech,
     });
     const people = [
@@ -82,21 +82,23 @@ describe('on-call schedule helpers', () => {
       assignments.onCall.filter((key) => key.startsWith(`${id}:`)).length;
 
     expect(countFor(fullTime.id)).toBeLessThanOrEqual(
-      onCallTarget(Emp.FullTime),
+      onCallTarget(fullTime),
     );
     expect(countFor(partTime.id)).toBeLessThanOrEqual(
-      onCallTarget(Emp.PartTime),
+      onCallTarget(partTime),
     );
-    expect(onCallTarget(Emp.FullTime)).toBe(5);
-    expect(onCallTarget(Emp.PartTime)).toBe(3);
+    expect(onCallTarget(fullTime)).toBe(5);
+    expect(onCallTarget(staffMember(8, 7, [Dept.PROC]))).toBe(5);
+    expect(onCallTarget(partTime)).toBe(3);
+    expect(onCallTarget(staffMember(9, 1, [Dept.PROC]))).toBe(3);
   });
 
   it('assigns one PROC nurse, one PROC tech, and one PACU nurse each day', () => {
     const nurses = Array.from({ length: 15 }, (_, index) =>
-      staffMember(index + 1, Emp.FullTime, [Dept.PACU, Dept.PROC]),
+      staffMember(index + 1, 4, [Dept.PACU, Dept.PROC]),
     );
     const techs = Array.from({ length: 6 }, (_, index) =>
-      staffMember(index + 16, Emp.FullTime, [Dept.PROC], {
+      staffMember(index + 16, 4, [Dept.PROC], {
         role: Role.Tech,
       }),
     );
@@ -146,9 +148,9 @@ describe('on-call schedule helpers', () => {
   });
 
   it('reserves a dual-trained nurse for the scarcer daily role', () => {
-    const dualNurse = staffMember(1, Emp.FullTime, [Dept.PACU, Dept.PROC]);
-    const procNurse = staffMember(2, Emp.FullTime, [Dept.PROC]);
-    const procTech = staffMember(3, Emp.FullTime, [Dept.PROC], {
+    const dualNurse = staffMember(1, 4, [Dept.PACU, Dept.PROC]);
+    const procNurse = staffMember(2, 4, [Dept.PROC]);
+    const procTech = staffMember(3, 4, [Dept.PROC], {
       role: Role.Tech,
     });
     const people = [dualNurse, procNurse, procTech];
@@ -175,7 +177,7 @@ describe('on-call schedule helpers', () => {
   it('does not automatically assign weekend on-call', () => {
     const partTime = staffMember(
       1,
-      Emp.PartTime,
+      3,
       [Dept.PACU, Dept.PROC],
     );
     const assignments = getAutoOnCallSchedule(
@@ -189,13 +191,13 @@ describe('on-call schedule helpers', () => {
     ).length;
 
     expect(assignments).not.toHaveProperty('weekendOnCall');
-    expect(weekdayAssignments).toBe(onCallTarget(Emp.PartTime));
+    expect(weekdayAssignments).toBe(onCallTarget(partTime));
   });
 
   it('excludes a fully rolled-over FMLA employee from all OC assignments', () => {
     const person = staffMember(
       1,
-      Emp.FullTime,
+      4,
       [Dept.PACU, Dept.PROC],
     );
     const fmlaEntries = [{
@@ -226,7 +228,7 @@ describe('on-call schedule helpers', () => {
   it('excludes newly started FMLA staff from all on-call assignments', () => {
     const person = staffMember(
       1,
-      Emp.FullTime,
+      4,
       [Dept.PACU, Dept.PROC],
     );
     const assignments = getAutoOnCallSchedule(
@@ -250,12 +252,12 @@ describe('on-call schedule helpers', () => {
   it('detects PTO and FMLA on either weekend boundary', () => {
     const ptoPerson = staffMember(
       1,
-      Emp.FullTime,
+      4,
       [Dept.PACU, Dept.PROC],
     );
     const fmlaPerson = staffMember(
       2,
-      Emp.FullTime,
+      4,
       [Dept.PACU, Dept.PROC],
     );
     const shifts = shiftsFor([ptoPerson, fmlaPerson]);
@@ -289,18 +291,20 @@ describe('on-call schedule helpers', () => {
   });
 
   it('assigns trained roles and excludes ineligible staff', () => {
-    const pacuOnly = staffMember(1, Emp.FullTime, [Dept.PACU]);
-    const procOnly = staffMember(2, Emp.FullTime, [Dept.PROC]);
-    const dualTrained = staffMember(3, Emp.FullTime, [Dept.PACU, Dept.PROC]);
-    const orientation = staffMember(4, Emp.FullTime, [Dept.PACU], {
+    const pacuOnly = staffMember(1, 4, [Dept.PACU]);
+    const procOnly = staffMember(2, 4, [Dept.PROC]);
+    const dualTrained = staffMember(3, 4, [Dept.PACU, Dept.PROC]);
+    const orientation = staffMember(4, 4, [Dept.PACU], {
       inOrientation: true,
     });
-    const untrained = staffMember(5, Emp.FullTime, [Dept.PRE]);
-    const prn = staffMember(6, Emp.PRN, [Dept.PACU, Dept.PROC]);
-    const optedOut = staffMember(7, Emp.FullTime, [Dept.PACU], {
+    const untrained = staffMember(5, 4, [Dept.PRE]);
+    const prn = staffMember(6, undefined, [Dept.PACU, Dept.PROC], {
+      role: Role.PRN,
+    });
+    const optedOut = staffMember(7, 4, [Dept.PACU], {
       canTakeCall: false,
     });
-    const notOptedIn = staffMember(8, Emp.FullTime, [Dept.PACU], {
+    const notOptedIn = staffMember(8, 4, [Dept.PACU], {
       canTakeCall: undefined,
     });
     const people = [
@@ -362,7 +366,7 @@ describe('on-call schedule helpers', () => {
   });
 
   it('does not assign OC on a date without a generated work shift', () => {
-    const person = staffMember(1, Emp.FullTime, [Dept.PACU]);
+    const person = staffMember(1, 4, [Dept.PACU]);
     const shifts = shiftsFor([person]).filter(
       (shift) => shift.date !== dates[0],
     );

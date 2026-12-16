@@ -2,7 +2,6 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import {
   Dept,
-  Emp,
   Role,
   sortStaffByDepartment,
   type ScheduleSegment,
@@ -118,7 +117,6 @@ export const HistoryDetailsPage = () => {
       staffId: number;
       name: string;
       role: Role;
-      employment: Emp;
       status: Record<string, 'W' | 'P' | 'F' | 'OC' | '–'>;
     }>;
     const people = sortStaffByDepartment(segment.state.staffSnapshot);
@@ -145,7 +143,6 @@ export const HistoryDetailsPage = () => {
         staffId: person.id,
         name: `${person.firstName} ${person.lastName.slice(0, 1)}.`,
         role: person.role,
-        employment: person.employment,
         status,
       };
     });
@@ -244,16 +241,10 @@ export const HistoryDetailsPage = () => {
     }
   }, [dashboardAction, dashboardFilename, segment]);
 
-  const nurseRows = rows.filter(
-    (row) => row.employment !== Emp.PRN && row.role === Role.Nurse,
-  );
+  const nurseRows = rows.filter((row) => row.role === Role.Nurse);
   const chargeRows = rows.filter((row) => row.role === Role.ChargeNurse);
-  const prnRows = rows.filter(
-    (row) => row.employment === Emp.PRN && row.role !== Role.ChargeNurse,
-  );
-  const techRows = rows.filter(
-    (row) => row.role === Role.Tech && row.employment !== Emp.PRN,
-  );
+  const prnRows = rows.filter((row) => row.role === Role.PRN);
+  const techRows = rows.filter((row) => row.role === Role.Tech);
 
   const renderPrintPage = (
     title: string,
