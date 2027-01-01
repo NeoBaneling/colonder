@@ -10,6 +10,7 @@ import {
 import { IconButton } from '../inputs/IconButton';
 import { PageContent } from '../layout/PageContent';
 import { PrintFooter } from './PrintFooter';
+import { formatCalendarDay } from './date';
 
 const formatDate = (value: string) =>
   new Intl.DateTimeFormat('en-US', {
@@ -286,12 +287,7 @@ export const HistoryDetailsPage = () => {
                   key={date}
                   className={printWeekClassName(groupIndex)}
                 >
-                  {new Intl.DateTimeFormat('en-US', {
-                    weekday: 'short',
-                    timeZone: 'UTC',
-                  })
-                    .format(new Date(`${date}T00:00:00.000Z`))
-                    .slice(0, 1)}
+                  {formatCalendarDay(date)}
                 </th>
               )),
               <th

@@ -1085,6 +1085,25 @@ test('on-call mode auto-applies weekdays and supports all weekend staff', async 
       window.location.hash = `/schedules/${id}`;
     }, draftId);
     await expect(page.locator('.history-details-grid')).toBeVisible();
+    const userDayHeader = page
+      .locator('.history-details-grid thead tr')
+      .nth(1)
+      .locator('th')
+      .nth(1);
+    await expect(userDayHeader).toHaveText(/^[A-Z]$/);
+    const firstCalendarDay = Number(
+      (await userDayHeader.getAttribute('title'))?.match(/\b(\d{1,2}), \d{4}$/)?.[1],
+    );
+    expect(firstCalendarDay).toBeGreaterThan(0);
+    const printDayHeader = page
+      .locator('.schedule-pdf-grid thead tr')
+      .nth(1)
+      .locator('th')
+      .nth(1);
+    await page.emulateMedia({ media: 'print' });
+    await expect(printDayHeader).toBeVisible();
+    await expect(printDayHeader).toHaveText(String(firstCalendarDay));
+    await page.emulateMedia({ media: 'screen' });
     await expect(
       page.locator('.history-details-grid .schedule-cell-oncall-pacu').first(),
     ).toBeVisible();
